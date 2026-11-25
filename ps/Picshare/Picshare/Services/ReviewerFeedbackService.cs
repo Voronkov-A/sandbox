@@ -159,14 +159,8 @@ public sealed class ReviewerFeedbackService
         CancellationToken cancellationToken)
     {
         var normalizedRotation = NormalizeRotationDegrees(rotationDegrees);
-        if (normalizedRotation == 0)
-        {
-            database.PhotoRotations.Remove(photoId);
-        }
-        else
-        {
-            database.PhotoRotations[photoId] = normalizedRotation;
-        }
+        // Presence means the orientation was deliberately set, including an explicit 0.
+        database.PhotoRotations[photoId] = normalizedRotation;
 
         database.UpdatedAt = DateTimeOffset.UtcNow;
         var state = session.State;

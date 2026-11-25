@@ -23,19 +23,23 @@ public static class PhotoThumbnailGenerator
         using var original = SKBitmap.Decode(codec)
             ?? throw new InvalidOperationException("The selected photo could not be decoded.");
 
-        using var surface = SKSurface.Create(new SKImageInfo(ThumbnailSize, ThumbnailSize, SKColorType.Rgba8888, SKAlphaType.Premul));
+        var (width, height) = PhotoImageDecoder.GetOrientedSize(original.Width, original.Height, codec.EncodedOrigin);
+        var scale = (double)ThumbnailSize / Math.Max(width, height);
+        var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
+        var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
+        using var surface = SKSurface.Create(new SKImageInfo(targetWidth, targetHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.White);
 
-        var sourceRect = GetCenteredSquareCrop(original.Width, original.Height);
-        var destinationRect = new SKRect(0, 0, ThumbnailSize, ThumbnailSize);
+        canvas.Scale((float)targetWidth / width, (float)targetHeight / height);
+        PhotoImageDecoder.ApplyExifOrientation(canvas, original.Width, original.Height, codec.EncodedOrigin);
         using var paint = new SKPaint
         {
             FilterQuality = SKFilterQuality.Medium,
             IsAntialias = true
         };
 
-        canvas.DrawBitmap(original, sourceRect, destinationRect, paint);
+        canvas.DrawBitmap(original, 0, 0, paint);
         canvas.Flush();
 
         using var image = surface.Snapshot();
@@ -63,11 +67,4 @@ public static class PhotoThumbnailGenerator
         return (info.Width, info.Height);
     }
 
-    private static SKRect GetCenteredSquareCrop(int width, int height)
-    {
-        var size = Math.Min(width, height);
-        var left = (width - size) / 2f;
-        var top = (height - size) / 2f;
-        return new SKRect(left, top, left + size, top + size);
-    }
 }

@@ -263,8 +263,8 @@ public sealed class AlbumPhotoRowPresenter : Decorator
 
 public sealed class LightweightAlbumPhotoCard : Border
 {
-    private readonly RotateTransform _rotation = new();
-    private readonly Image _image = new() { Stretch = Stretch.UniformToFill, RenderTransformOrigin = RelativePoint.Center };
+    private readonly MatrixTransform _rotation = new();
+    private readonly PhotoThumbnailImage _image = new();
     private AlbumImageBitmapLease? _imageLease;
     private readonly TextBlock _caption = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
     private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.Parse("#E9ECE7"));
@@ -280,7 +280,7 @@ public sealed class LightweightAlbumPhotoCard : Border
         BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(6);
         var grid = new Grid { RowDefinitions = new RowDefinitions("*,40") };
-        _image.RenderTransform = _rotation;
+        _image.Orientation = _rotation;
         grid.Children.Add(new Border { ClipToBounds = true, Child = _image });
         var caption = new Border { Background = CaptionBrush, Padding = new Thickness(8), Child = _caption };
         Grid.SetRow(caption, 1);
@@ -300,7 +300,7 @@ public sealed class LightweightAlbumPhotoCard : Border
     {
         var previous = _imageLease;
         _imageLease = lease;
-        _rotation.Angle = rotationDegrees;
+        _rotation.Matrix = PhotoDisplayTransform.GetMatrix(lease?.ExifOrientation ?? 1, rotationDegrees);
         _image.Source = lease?.Bitmap;
         if (!ReferenceEquals(previous, lease)) previous?.Dispose();
     }

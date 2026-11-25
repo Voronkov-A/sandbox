@@ -45,6 +45,9 @@
     <views:LazyControlHost IsActive="{Binding IsAiDuplicateDialogVisible}"
                           ControlType="{x:Type views:AiDuplicateDialogView}"/>
 
+    <views:LazyControlHost IsActive="{Binding IsAiRotationDialogVisible}"
+                          ControlType="{x:Type views:AiRotationDialogView}"/>
+
     <views:LazyControlHost IsActive="{Binding IsAlbumProgressDialogsVisible}"
                            ControlType="{x:Type views:AlbumProgressDialogsView}"/>
 

@@ -8,7 +8,8 @@ public enum LongRunningOperationKind
     AlbumDeletion,
     AlbumDeletionCancellation,
     Download,
-    AiDuplicateDetection
+    AiDuplicateDetection,
+    AiRotation
 }
 
 public sealed record LongRunningOperationInfo(

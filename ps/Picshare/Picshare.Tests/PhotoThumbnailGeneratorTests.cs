@@ -9,6 +9,52 @@ public sealed class PhotoThumbnailGeneratorTests
     private static readonly byte[] PngBytes = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void PublishedThumbnail_PreservesWholeImageAspectAndExif_WithoutOrientationMetadata(int orientation)
+    {
+        using var source = new MemoryStream(ExifImageFixture.Jpeg(orientation == 0 ? null : orientation));
+        using var thumbnail = PhotoThumbnailGenerator.CreateJpegThumbnail(source);
+        using var pixels = SKBitmap.Decode(thumbnail.ToArray());
+        Assert.Equal(orientation >= 5 ? 32 : 64, pixels.Width);
+        Assert.Equal(orientation >= 5 ? 64 : 32, pixels.Height);
+        ExifImageFixture.AssertCorners(pixels, orientation);
+        using var codec = SKCodec.Create(new MemoryStream(thumbnail.ToArray()));
+        Assert.Equal(SKEncodedOrigin.TopLeft, codec.EncodedOrigin);
+        Assert.True(source.CanRead);
+    }
+
+    [Fact]
+    public void PublishedThumbnail_KeepsBothEdgesOfAWidePhoto()
+    {
+        using var original = new SKBitmap(160, 80);
+        using (var canvas = new SKCanvas(original))
+        using (var paint = new SKPaint())
+        {
+            canvas.Clear(SKColors.Blue);
+            paint.Color = SKColors.Red;
+            canvas.DrawRect(0, 0, 40, 80, paint);
+            paint.Color = SKColors.Green;
+            canvas.DrawRect(120, 0, 40, 80, paint);
+        }
+        using var image = SKImage.FromBitmap(original);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var source = new MemoryStream(data.ToArray());
+        using var thumbnail = PhotoThumbnailGenerator.CreateJpegThumbnail(source);
+        using var pixels = SKBitmap.Decode(thumbnail.ToArray());
+        Assert.True(pixels.GetPixel(4, 16).Red > 200);
+        Assert.True(pixels.GetPixel(32, 16).Blue > 200);
+        Assert.True(pixels.GetPixel(60, 16).Green > 90);
+    }
+
     [Fact]
     public void ReadSizeThenGenerateThumbnail_LeavesThePhotoFileOpenForRewindAndReuse()
     {

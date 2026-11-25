@@ -5,6 +5,26 @@ namespace Picshare.Tests;
 
 public sealed class AiPhotoImageEncoderTests
 {
+    public static IEnumerable<object[]> ExifAndUserRotations() =>
+        Enumerable.Range(0, 9).SelectMany(exif => new[] { 0, 90, 180, 270 }.Select(rotation => new object[] { exif, rotation }));
+
+    [Theory]
+    [MemberData(nameof(ExifAndUserRotations))]
+    public void UserRotationIsRelativeToExif_AndAiReceivesOnlyRenderedPixels(int exif, int rotation)
+    {
+        using var source = new MemoryStream(ExifImageFixture.Jpeg(exif == 0 ? null : exif));
+        var bytes = AiPhotoImageEncoder.Encode(source, 512, rotation, default);
+        using var pixels = SKBitmap.Decode(bytes);
+        var swapsDimensions = (exif >= 5) != (rotation is 90 or 270);
+        Assert.Equal(swapsDimensions ? 40 : 80, pixels.Width);
+        Assert.Equal(swapsDimensions ? 80 : 40, pixels.Height);
+        ExifImageFixture.AssertCorners(pixels, exif, rotation);
+        using var codec = SKCodec.Create(new MemoryStream(bytes));
+        Assert.Equal(SKEncodedOrigin.TopLeft, codec.EncodedOrigin);
+        Assert.DoesNotContain("Exif\0\0", System.Text.Encoding.Latin1.GetString(bytes));
+        Assert.True(source.CanRead);
+    }
+
     [Theory]
     [InlineData(2048, 1024, 0, 512, 256)]
     [InlineData(1024, 2048, 0, 256, 512)]

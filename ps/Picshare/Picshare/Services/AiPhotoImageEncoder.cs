@@ -17,9 +17,7 @@ public static class AiPhotoImageEncoder
         cancellationToken.ThrowIfCancellationRequested();
         var width = bitmap.Width;
         var height = bitmap.Height;
-        var swap = codec.EncodedOrigin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
-        var orientedWidth = swap ? height : width;
-        var orientedHeight = swap ? width : height;
+        var (orientedWidth, orientedHeight) = PhotoImageDecoder.GetOrientedSize(width, height, codec.EncodedOrigin);
         var rotation = ((rotationDegrees % 360) + 360) % 360;
         var outputWidth = rotation is 90 or 270 ? orientedHeight : orientedWidth;
         var outputHeight = rotation is 90 or 270 ? orientedWidth : orientedHeight;
@@ -37,18 +35,7 @@ public static class AiPhotoImageEncoder
             case 180: canvas.Translate(orientedWidth, orientedHeight); canvas.RotateDegrees(180); break;
             case 270: canvas.Translate(0, orientedWidth); canvas.RotateDegrees(270); break;
         }
-        var orientation = codec.EncodedOrigin switch
-        {
-            SKEncodedOrigin.TopRight => Matrix(-1, 0, width, 0, 1, 0),
-            SKEncodedOrigin.BottomRight => Matrix(-1, 0, width, 0, -1, height),
-            SKEncodedOrigin.BottomLeft => Matrix(1, 0, 0, 0, -1, height),
-            SKEncodedOrigin.LeftTop => Matrix(0, 1, 0, 1, 0, 0),
-            SKEncodedOrigin.RightTop => Matrix(0, -1, height, 1, 0, 0),
-            SKEncodedOrigin.RightBottom => Matrix(0, -1, height, -1, 0, width),
-            SKEncodedOrigin.LeftBottom => Matrix(0, 1, 0, -1, 0, width),
-            _ => SKMatrix.Identity
-        };
-        canvas.Concat(ref orientation);
+        PhotoImageDecoder.ApplyExifOrientation(canvas, width, height, codec.EncodedOrigin);
         using var paint = new SKPaint { FilterQuality = SKFilterQuality.Medium, IsAntialias = true };
         canvas.DrawBitmap(bitmap, 0, 0, paint);
         using var image = surface.Snapshot();
@@ -57,9 +44,4 @@ public static class AiPhotoImageEncoder
         cancellationToken.ThrowIfCancellationRequested();
         return encoded.ToArray();
     }
-
-    private static SKMatrix Matrix(float xx, float xy, float x, float yx, float yy, float y) => new()
-    {
-        ScaleX = xx, SkewX = xy, TransX = x, SkewY = yx, ScaleY = yy, TransY = y, Persp2 = 1
-    };
 }

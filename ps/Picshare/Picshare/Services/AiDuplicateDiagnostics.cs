@@ -4,7 +4,7 @@ using System.Globalization;
 namespace Picshare.Services;
 
 /// <summary>One analysis's counts and provider-reported usage, without photo or prompt content.</summary>
-public sealed class AiDuplicateDiagnostics(DiagnosticLogService logs)
+public sealed class AiDuplicateDiagnostics(DiagnosticLogService logs, string area = "AI.Duplicates")
 {
     private readonly string _operationId = Guid.NewGuid().ToString("N");
     private readonly long _startedAt = Stopwatch.GetTimestamp();
@@ -36,10 +36,10 @@ public sealed class AiDuplicateDiagnostics(DiagnosticLogService logs)
     public void IterationCompleted(int iteration, int inputImages, int outputGroups, string stopReason, double elapsedMs) => Write(
         FormattableString.Invariant($"Iteration completed; iteration={iteration}; inputImages={inputImages}; outputGroups={outputGroups}; mergedInputs={inputImages - outputGroups}; efficiency={(double)(inputImages - outputGroups) / inputImages:F4}; requests={_requests - _iterationRequests}; usageComplete={_requests - _iterationRequests == _usageReports - _iterationUsageReports}; knownInputTokens={_knownTokens[0] - _iterationInputTokens}; knownOutputTokens={_knownTokens[1] - _iterationOutputTokens}; knownTotalTokens={_knownTokens[2] - _iterationTotalTokens}; elapsedMs={elapsedMs:F0}; stopReason={stopReason}"));
 
-    public int RequestStarted(int inputImages, string model)
+    public int RequestStarted(int inputImages, string model, string task = "duplicates")
     {
         var request = ++_requests;
-        Write($"Request started; request={request}; provider=OpenAI; model={model}; inputImages={inputImages}");
+        Write($"Request started; request={request}; provider=OpenAI; model={model}; inputImages={inputImages}; task={task}");
         return request;
     }
 
@@ -54,7 +54,16 @@ public sealed class AiDuplicateDiagnostics(DiagnosticLogService logs)
     public void AnalysisFinished(string outcome, int iterations, int outputGroups, int newDuplicateGroups, string stopReason) => Write(
         FormattableString.Invariant($"Analysis finished; outcome={outcome}; iterations={iterations}; outputGroups={outputGroups}; newDuplicateGroups={newDuplicateGroups}; stopReason={stopReason}; requests={_requests}; usageReports={_usageReports}; usageComplete={_requests == _usageReports}; knownInputTokens={_knownTokens[0]}; knownOutputTokens={_knownTokens[1]}; knownTotalTokens={_knownTokens[2]}; knownCachedInputTokens={_knownTokens[3]}; knownCacheWriteInputTokens={_knownTokens[4]}; knownReasoningTokens={_knownTokens[5]}; elapsedMs={Stopwatch.GetElapsedTime(_startedAt).TotalMilliseconds:F0}"));
 
-    private void Write(string message) => logs.Write("Debug", "AI.Duplicates", $"operation={_operationId}; {message}");
+    public void OrientationStarted(int selectedImages, int unknownImages, int batchSize, int imagesToAnalyze) => Write(
+        $"Orientation started; selectedImages={selectedImages}; unknownImages={unknownImages}; skippedKnownImages={selectedImages - imagesToAnalyze}; batchSize={batchSize}; imagesToAnalyze={imagesToAnalyze}");
+
+    public void OrientationBatchCompleted(int batch, int inputImages, int completedImages) => Write(
+        $"Orientation batch completed; batch={batch}; inputImages={inputImages}; completedImages={completedImages}");
+
+    public void OrientationFinished(string outcome, int completedImages, int skippedKnownImages) => Write(
+        $"Orientation finished; outcome={outcome}; completedImages={completedImages}; skippedKnownImages={skippedKnownImages}; requests={_requests}; usageReports={_usageReports}; usageComplete={_requests == _usageReports}; knownInputTokens={_knownTokens[0]}; knownOutputTokens={_knownTokens[1]}; knownTotalTokens={_knownTokens[2]}; knownCachedInputTokens={_knownTokens[3]}; knownCacheWriteInputTokens={_knownTokens[4]}; knownReasoningTokens={_knownTokens[5]}");
+
+    private void Write(string message) => logs.Write("Debug", area, $"operation={_operationId}; {message}");
     private static string Number(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
 }
 

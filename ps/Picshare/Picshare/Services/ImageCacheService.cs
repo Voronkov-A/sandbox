@@ -5,10 +5,12 @@ using Avalonia.Media.Imaging;
 using SkiaSharp;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 public sealed class ImageCacheService
 {
     private static readonly SemaphoreSlim DecodeGate = new(2);
+    private static readonly Regex DetailedThumbnailName = new(@"-detailed-[0-9]+x[0-9]+(?:-exif)?\.jpg$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private const int MaxCachePathSegmentLength = 180;
     private const int MaxCacheExtensionLength = 32;
     private readonly object _memoryCacheSync = new();
@@ -754,15 +756,15 @@ public sealed class ImageCacheService
             cachePriority,
             openSourceAsync,
             cancellationToken);
-        var bitmap = await DecodeCachedBitmapAsync(result, albumId, cacheFileName, kind, cancellationToken);
+        var (bitmap, exifOrientation) = await DecodeCachedBitmapAsync(result, albumId, cacheFileName, kind, cancellationToken);
         if (readMode != AlbumImageCacheReadMode.Lookup &&
-            TryAddBitmapCache(albumId, cacheFileName, kind, bitmap, readMode, cachePriority, out var cachedBitmap))
+            TryAddBitmapCache(albumId, cacheFileName, kind, bitmap, readMode, cachePriority, out var cachedBitmap, exifOrientation))
         {
             return new AlbumImageBitmapCacheLoadResult(cachedBitmap, IsCached: true);
         }
 
         return new AlbumImageBitmapCacheLoadResult(
-            AlbumImageBitmapLease.CreateEphemeral(bitmap),
+            AlbumImageBitmapLease.CreateEphemeral(bitmap, exifOrientation),
             result.IsCached || IsBitmapCacheStored(albumId, cacheFileName, kind));
     }
 
@@ -1144,7 +1146,8 @@ public sealed class ImageCacheService
         Bitmap bitmap,
         AlbumImageCacheReadMode readMode,
         int cachePriority,
-        out AlbumImageBitmapLease lease)
+        out AlbumImageBitmapLease lease,
+        int exifOrientation = 1)
     {
         var limit = Limits.GetBitmapMemoryBytes(kind);
         var estimatedBytes = EstimateBitmapBytes(bitmap);
@@ -1187,7 +1190,7 @@ public sealed class ImageCacheService
                 }
             }
 
-            var entry = new BitmapMemoryCacheEntry(bitmap, estimatedBytes, DateTime.UtcNow);
+            var entry = new BitmapMemoryCacheEntry(bitmap, estimatedBytes, DateTime.UtcNow, exifOrientation);
             if (!entry.TryAcquire(out lease))
             {
                 lease = null!;
@@ -1866,7 +1869,7 @@ public sealed class ImageCacheService
         return kind switch
         {
             AlbumImageCacheKind.FastThumbnail => fileName.EndsWith("-thumbnail.jpg", StringComparison.OrdinalIgnoreCase),
-            AlbumImageCacheKind.DetailedThumbnail => fileName.EndsWith("-detailed-220x150.jpg", StringComparison.OrdinalIgnoreCase),
+            AlbumImageCacheKind.DetailedThumbnail => DetailedThumbnailName.IsMatch(fileName),
             AlbumImageCacheKind.OriginalImage => IsOriginalCacheFileName(fileName) &&
                 !fileName.Contains(".display.", StringComparison.OrdinalIgnoreCase),
             _ => false
@@ -1957,16 +1960,19 @@ public sealed class ImageCacheService
 
     private static string GetDetailedThumbnailCacheFileName(string photoId, int maxPixelWidth, int maxPixelHeight)
     {
-        return $"{photoId}-detailed-{Math.Max(1, maxPixelWidth)}x{Math.Max(1, maxPixelHeight)}.jpg";
+        // Old derived files discarded EXIF before rendering it. Leave original caches untouched.
+        return $"{photoId}-detailed-{Math.Max(1, maxPixelWidth)}x{Math.Max(1, maxPixelHeight)}-exif.jpg";
     }
 
-    private static async Task<Bitmap> DecodeBitmapAsync(AlbumImageEncodedLease bytes, CancellationToken cancellationToken)
+    private static async Task<(Bitmap Bitmap, int ExifOrientation)> DecodeBitmapAsync(AlbumImageEncodedLease bytes, AlbumImageCacheKind kind, CancellationToken cancellationToken)
     {
         await DecodeGate.WaitAsync(cancellationToken);
         try
         {
             await using var stream = bytes.OpenReadStream();
-            return new Bitmap(stream);
+            return kind == AlbumImageCacheKind.OriginalImage
+                ? PhotoImageDecoder.DecodeOriginal(stream, cancellationToken)
+                : (PhotoImageDecoder.DecodeForDisplay(stream, int.MaxValue, int.MaxValue, cancellationToken), 1);
         }
         finally
         {
@@ -1974,17 +1980,12 @@ public sealed class ImageCacheService
         }
     }
 
-    private static Bitmap CloneBitmap(Bitmap bitmap)
-    {
-        return bitmap.CreateScaledBitmap(bitmap.PixelSize, BitmapInterpolationMode.None);
-    }
-
     private static long EstimateBitmapBytes(Bitmap bitmap)
     {
         return Math.Max(1L, bitmap.PixelSize.Width) * Math.Max(1L, bitmap.PixelSize.Height) * 4L;
     }
 
-    private async Task<Bitmap> DecodeCachedBitmapAsync(
+    private async Task<(Bitmap Bitmap, int ExifOrientation)> DecodeCachedBitmapAsync(
         AlbumImageCacheLoadResult result,
         string albumId,
         string cacheFileName,
@@ -1993,7 +1994,7 @@ public sealed class ImageCacheService
     {
         try
         {
-            return await DecodeBitmapAsync(result.Bytes, cancellationToken);
+            return await DecodeBitmapAsync(result.Bytes, kind, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -2169,26 +2170,20 @@ public sealed class ImageCacheService
     {
         if (isOriginalSource && CanUseOriginalImageCache())
         {
-            var original = await GetBitmapImageAsync(
-                albumId,
-                cacheFileName,
-                AlbumImageCacheKind.OriginalImage,
-                AlbumImageCacheReadMode.Eager,
-                () => OpenSeekableSourceStreamAsync(downloadUrl, httpClient, cancellationToken),
-                cancellationToken);
-
+            using var original = await GetOriginalEncodedBytesAsync(albumId, cacheFileName, downloadUrl, httpClient,
+                AlbumImageCacheReadMode.Eager, cancellationToken);
+            await DecodeGate.WaitAsync(cancellationToken);
             try
             {
-                return AlbumImageBitmapLease.CreateEphemeral(
-                    CreateDisplayBitmap(
-                        original.Bitmap.Bitmap,
-                        maxPixelWidth,
-                        maxPixelHeight,
-                        cancellationToken));
+                // Small display derivatives stay normalized, just like detailed thumbnails. Decode
+                // at their requested size rather than creating and copying a full-size raster.
+                await using var resizedStream = await Task.Run(() => CreateDetailedThumbnailStream(original, albumId, cacheFileName,
+                    maxPixelWidth, maxPixelHeight, cancellationToken), cancellationToken);
+                return AlbumImageBitmapLease.CreateEphemeral(new Bitmap(resizedStream));
             }
             finally
             {
-                original.Bitmap.Dispose();
+                DecodeGate.Release();
             }
         }
 
@@ -2214,36 +2209,6 @@ public sealed class ImageCacheService
             cancellationToken);
     }
 
-    private static Bitmap CreateDisplayBitmap(
-        Bitmap original,
-        int maxPixelWidth,
-        int maxPixelHeight,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var targetSize = GetScaledPixelSize(original.PixelSize, maxPixelWidth, maxPixelHeight);
-        if (targetSize == original.PixelSize)
-        {
-            return CloneBitmap(original);
-        }
-
-        return original.CreateScaledBitmap(targetSize, BitmapInterpolationMode.MediumQuality);
-    }
-
-    private static MemoryStream CreateDisplayImageStream(
-        Bitmap original,
-        int maxPixelWidth,
-        int maxPixelHeight,
-        CancellationToken cancellationToken)
-    {
-        using var displayBitmap = CreateDisplayBitmap(original, maxPixelWidth, maxPixelHeight, cancellationToken);
-        var output = PooledMemoryStreamFactory.GetStream("ImageCacheService.CreateDisplayImageStream.Bitmap");
-        displayBitmap.Save(output, 86);
-        output.Position = 0;
-        return output;
-    }
-
     private MemoryStream CreateDetailedThumbnailStream(
         AlbumImageCacheLoadResult original,
         string albumId,
@@ -2267,21 +2232,11 @@ public sealed class ImageCacheService
         }
     }
 
-    private static PixelSize GetScaledPixelSize(PixelSize pixelSize, int maxPixelWidth, int maxPixelHeight)
-    {
-        var scale = Math.Min(
-            1d,
-            Math.Min((double)maxPixelWidth / Math.Max(1, pixelSize.Width), (double)maxPixelHeight / Math.Max(1, pixelSize.Height)));
-        return new PixelSize(
-            Math.Max(1, (int)Math.Round(pixelSize.Width * scale)),
-            Math.Max(1, (int)Math.Round(pixelSize.Height * scale)));
-    }
-
     private static bool IsOriginalCacheFileName(string cacheFileName)
     {
         var fileName = Path.GetFileName(cacheFileName);
         if (fileName.EndsWith("-thumbnail.jpg", StringComparison.OrdinalIgnoreCase) ||
-            fileName.EndsWith("-detailed-220x150.jpg", StringComparison.OrdinalIgnoreCase))
+            DetailedThumbnailName.IsMatch(fileName))
         {
             return false;
         }
@@ -2377,69 +2332,17 @@ public sealed class ImageCacheService
         int maxPixelHeight,
         CancellationToken cancellationToken)
     {
-        using var codec = SKCodec.Create(input)
+        using var managedInput = new SKManagedStream(input, disposeManagedStream: false);
+        using var codec = SKCodec.Create(managedInput)
             ?? throw new InvalidOperationException("The cached image could not be decoded.");
-        var sourceInfo = codec.Info;
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var scale = Math.Min(
-            1d,
-            Math.Min((double)maxPixelWidth / sourceInfo.Width, (double)maxPixelHeight / sourceInfo.Height));
-        var targetWidth = Math.Max(1, (int)Math.Round(sourceInfo.Width * scale));
-        var targetHeight = Math.Max(1, (int)Math.Round(sourceInfo.Height * scale));
-
-        SKBitmap? decodedBitmap = null;
-        SKBitmap? displayBitmap = null;
-        try
-        {
-            if (scale < 1d)
-            {
-                var scaledSize = codec.GetScaledDimensions((float)scale);
-                var decodeInfo = new SKImageInfo(
-                    Math.Max(1, scaledSize.Width),
-                    Math.Max(1, scaledSize.Height),
-                    SKColorType.Bgra8888,
-                    SKAlphaType.Premul);
-
-                decodedBitmap = new SKBitmap(decodeInfo);
-                var decodeResult = codec.GetPixels(decodeInfo, decodedBitmap.GetPixels());
-                if (decodeResult != SKCodecResult.Success)
-                {
-                    throw new InvalidOperationException("The cached image could not be decoded.");
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                displayBitmap = decodeInfo.Width == targetWidth && decodeInfo.Height == targetHeight
-                    ? decodedBitmap
-                    : decodedBitmap.Resize(new SKImageInfo(targetWidth, targetHeight), SKFilterQuality.Medium)
-                        ?? throw new InvalidOperationException("The cached image could not be resized.");
-            }
-            else
-            {
-                displayBitmap = SKBitmap.Decode(codec)
-                    ?? throw new InvalidOperationException("The cached image could not be decoded.");
-            }
-
-            using var image = SKImage.FromBitmap(displayBitmap);
-            using var data = image.Encode(SKEncodedImageFormat.Jpeg, 86)
-                ?? throw new InvalidOperationException("The cached image could not be encoded.");
-
-            var output = PooledMemoryStreamFactory.GetStream("ImageCacheService.CreateDisplayImageStream.Stream");
-            data.SaveTo(output);
-            output.Position = 0;
-            return output;
-        }
-        finally
-        {
-            if (!ReferenceEquals(displayBitmap, decodedBitmap))
-            {
-                displayBitmap?.Dispose();
-            }
-
-            decodedBitmap?.Dispose();
-        }
+        using var displayBitmap = PhotoImageDecoder.Decode(codec, maxPixelWidth, maxPixelHeight, cancellationToken);
+        using var image = SKImage.FromBitmap(displayBitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Jpeg, 86)
+            ?? throw new InvalidOperationException("The cached image could not be encoded.");
+        var output = PooledMemoryStreamFactory.GetStream("ImageCacheService.CreateDisplayImageStream.Stream");
+        data.SaveTo(output);
+        output.Position = 0;
+        return output;
     }
 
     private static MemoryStream CreateDisplayImageStream(
@@ -2574,7 +2477,7 @@ public sealed class ImageCacheService
         }
     }
 
-    private sealed class BitmapMemoryCacheEntry(Bitmap bitmap, long estimatedBytes, DateTime lastAccessUtc)
+    private sealed class BitmapMemoryCacheEntry(Bitmap bitmap, long estimatedBytes, DateTime lastAccessUtc, int exifOrientation)
     {
         private readonly object _sync = new();
         private bool _removed;
@@ -2608,7 +2511,7 @@ public sealed class ImageCacheService
                 }
 
                 _referenceCount++;
-                lease = new AlbumImageBitmapLease(Bitmap, Release);
+                lease = new AlbumImageBitmapLease(Bitmap, Release, exifOrientation);
                 return true;
             }
         }
@@ -2660,17 +2563,20 @@ public sealed class AlbumImageBitmapLease : IDisposable
     private readonly Action _release;
     private bool _disposed;
 
-    internal AlbumImageBitmapLease(Bitmap bitmap, Action release)
+    internal AlbumImageBitmapLease(Bitmap bitmap, Action release, int exifOrientation = 1)
     {
         Bitmap = bitmap;
+        ExifOrientation = exifOrientation;
         _release = release;
     }
 
     public Bitmap Bitmap { get; }
 
-    internal static AlbumImageBitmapLease CreateEphemeral(Bitmap bitmap)
+    public int ExifOrientation { get; }
+
+    internal static AlbumImageBitmapLease CreateEphemeral(Bitmap bitmap, int exifOrientation = 1)
     {
-        return new AlbumImageBitmapLease(bitmap, bitmap.Dispose);
+        return new AlbumImageBitmapLease(bitmap, bitmap.Dispose, exifOrientation);
     }
 
     public void Dispose()

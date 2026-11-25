@@ -35,7 +35,7 @@ public sealed class AlbumPhotoRowPoolingTests
         var container = Assert.IsType<AlbumPhotoRowContainer>(generator.CreateContainer(models[0], 0, key));
         generator.PrepareItemContainer(container, models[7], 7);
         var originals = container.RowPresenter.GetVisualDescendants().OfType<LightweightAlbumPhotoCard>().ToArray();
-        var originalImages = container.RowPresenter.GetVisualDescendants().OfType<Image>().ToArray();
+        var originalImages = container.RowPresenter.GetVisualDescendants().OfType<PhotoThumbnailImage>().ToArray();
         generator.ClearItemContainer(container);
         for (var index = 0; index < models.Length; index++)
         {
@@ -46,7 +46,7 @@ public sealed class AlbumPhotoRowPoolingTests
             Assert.Equal(models[index].Photos.Count, cards.Count(card => card.IsVisible));
             Assert.Equal(models[index].Photos[0].ListDisplayName,
                 cards[0].GetVisualDescendants().OfType<TextBlock>().Single().Text);
-            Assert.Equal(originalImages, container.RowPresenter.GetVisualDescendants().OfType<Image>());
+            Assert.Equal(originalImages, container.RowPresenter.GetVisualDescendants().OfType<PhotoThumbnailImage>());
             Assert.All(originalImages, image => Assert.Null(image.Source));
             Assert.Empty(container.RowPresenter.GetVisualDescendants().OfType<Button>());
             generator.ClearItemContainer(container);
@@ -197,15 +197,16 @@ public sealed class AlbumPhotoRowPoolingTests
         var releases = 0;
         AlbumImageBitmapLease? Acquire(AlbumPhotoViewModel _) => (AlbumImageBitmapLease)Activator.CreateInstance(
             typeof(AlbumImageBitmapLease), BindingFlags.Instance | BindingFlags.NonPublic, null,
-            [bitmap, (Action)(() => releases++)], null)!;
+            [bitmap, (Action)(() => releases++), 6], null)!;
         var presenter = new AlbumPhotoRowPresenter();
         var first = Row(1, 2);
         first.Photos[0].RotationDegrees = 90;
         presenter.Bind(first, Acquire);
-        var images = presenter.GetVisualDescendants().OfType<Image>().ToArray();
+        var images = presenter.GetVisualDescendants().OfType<PhotoThumbnailImage>().ToArray();
         Assert.Equal(2, images.Length);
         Assert.All(images, image => Assert.Same(bitmap, image.Source));
-        Assert.Equal(90, Assert.IsType<RotateTransform>(images[0].RenderTransform).Angle);
+        Assert.Equal(PhotoDisplayTransform.GetMatrix(6, 90), Assert.IsType<MatrixTransform>(images[0].Orientation).Matrix);
+        Assert.Equal(PhotoDisplayTransform.GetMatrix(6, 0), Assert.IsType<MatrixTransform>(images[1].Orientation).Matrix);
 
         presenter.Bind(Row(2, 1)); // Cache miss: never leave the old row's pictures behind.
         Assert.Equal(2, releases);
@@ -232,7 +233,7 @@ public sealed class AlbumPhotoRowPoolingTests
         var releases = 0;
         AlbumImageBitmapLease? Acquire(AlbumPhotoViewModel _) => (AlbumImageBitmapLease)Activator.CreateInstance(
             typeof(AlbumImageBitmapLease), BindingFlags.Instance | BindingFlags.NonPublic, null,
-            [bitmap, (Action)(() => releases++)], null)!;
+            [bitmap, (Action)(() => releases++), 1], null)!;
         var list = new AlbumPhotoListBox { CachedThumbnailProvider = Acquire };
         list.SetLightweightRendering(true);
         var models = new[] { Row(1, 1), Row(2, 1) };
@@ -241,7 +242,7 @@ public sealed class AlbumPhotoRowPoolingTests
         generator.NeedsContainer(models[0], 0, out var key);
         var row = (AlbumPhotoRowContainer)generator.CreateContainer(models[0], 0, key);
         generator.PrepareItemContainer(row, models[0], 0);
-        var image = row.RowPresenter.GetVisualDescendants().OfType<Image>().Single();
+        var image = row.RowPresenter.GetVisualDescendants().OfType<PhotoThumbnailImage>().Single();
         Assert.Same(bitmap, image.Source);
         list.CachedThumbnailProvider = null;
         Assert.Null(image.Source);
@@ -251,11 +252,64 @@ public sealed class AlbumPhotoRowPoolingTests
         generator.ClearItemContainer(row);
         Assert.Equal(2, releases);
         generator.PrepareItemContainer(row, models[1], 1);
-        Assert.Same(image, row.RowPresenter.GetVisualDescendants().OfType<Image>().Single());
+        Assert.Same(image, row.RowPresenter.GetVisualDescendants().OfType<PhotoThumbnailImage>().Single());
         Assert.Same(bitmap, image.Source);
         generator.ClearItemContainer(row);
         Assert.Equal(3, releases);
         Assert.Null(image.Source);
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(2)]
+    public void DuplicateCornerPreview_TracksItsOwnPhotoOrientationRotationAndReplacement(int exif)
+    {
+        var model = Row(1, 1);
+        var card = model.Photos[0];
+        var first = Row(2, 1).Photos[0];
+        var second = Row(3, 1).Photos[0];
+        card.IsDuplicateGroupMain = true;
+        card.DuplicateGroupCount = 2;
+        card.RotationDegrees = 270;
+        card.DuplicateStackPhoto = first;
+        using var source = new MemoryStream(ExifImageFixture.Jpeg(exif));
+        var (bitmap, orientation) = PhotoImageDecoder.DecodeOriginal(source, default);
+        var lease = (AlbumImageBitmapLease)Activator.CreateInstance(typeof(AlbumImageBitmapLease), BindingFlags.Instance | BindingFlags.NonPublic,
+            null, [bitmap, (Action)bitmap.Dispose, orientation], null)!;
+        first.SetLoadedImage(lease, isDetailedThumbnail: false, "Original");
+        var presenter = new AlbumPhotoRowPresenter();
+        try
+        {
+            var view = new MainView();
+            presenter.Bind(model);
+            Assert.True(presenter.ShowHeavy((IDataTemplate)view.Resources["AlbumHeavyRowTemplate"]!));
+            var full = Assert.IsType<ItemsControl>(presenter.Child);
+            var theme = new FluentTheme();
+            full.Styles.Add(theme);
+            full.Theme = (Avalonia.Styling.ControlTheme)theme.Resources[typeof(ItemsControl)]!;
+            full.ApplyStyling();
+            full.Measure(new Size(400, 300));
+            foreach (var content in full.GetVisualDescendants().OfType<ContentPresenter>().ToArray()) content.UpdateChild();
+            presenter.Measure(new Size(400, 300));
+            var preview = full.GetVisualDescendants().OfType<PhotoThumbnailImage>().Single(image => image.Name == "DuplicateStackImage");
+            Assert.Same(first.Image, preview.Source);
+            Assert.Equal(RelativePoint.Center, preview.RenderTransformOrigin);
+            Assert.Equal(PhotoDisplayTransform.GetMatrix(exif, 0), preview.Orientation!.Value);
+            first.RotationDegrees = 90;
+            Assert.Equal(PhotoDisplayTransform.GetMatrix(exif, 90), preview.Orientation!.Value);
+            second.RotationDegrees = 180; // A normalized thumbnail must not inherit the previous photo's EXIF.
+            card.DuplicateStackPhoto = second;
+            Assert.Null(preview.Source);
+            Assert.Equal(PhotoDisplayTransform.GetMatrix(1, 180), preview.Orientation!.Value);
+            card.DuplicateStackPhoto = null;
+            Assert.Null(preview.Source);
+            Assert.Null(preview.Orientation);
+        }
+        finally
+        {
+            presenter.Unbind();
+            first.ResetImageLoadStatusesForNewGeneration();
+        }
     }
 
     private static AlbumPhotoRowViewModel Row(int index, int count = 4) => new("Uncommitted",

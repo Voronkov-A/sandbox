@@ -154,6 +154,7 @@ public sealed class PicshareSettingsProvider
             next?.ShowPhotoViewerPreviousNextButtons ?? current?.ShowPhotoViewerPreviousNextButtons;
         var categoryButtons = next?.CategoryButtons ?? current?.CategoryButtons;
         var rotationButtons = next?.RotationButtons ?? current?.RotationButtons;
+        var stretchThumbnailToFit = next?.StretchThumbnailToFit ?? current?.StretchThumbnailToFit;
         var preloadImagesWhileScrolling = next?.PreloadImagesWhileScrolling ?? current?.PreloadImagesWhileScrolling;
         return fixedHeader is null &&
             fixedTabs is null &&
@@ -161,6 +162,7 @@ public sealed class PicshareSettingsProvider
             showPhotoViewerPreviousNextButtons is null &&
             categoryButtons is null &&
             rotationButtons is null &&
+            stretchThumbnailToFit is null &&
             preloadImagesWhileScrolling is null
             ? null
             : new DefaultUserSettings
@@ -171,6 +173,7 @@ public sealed class PicshareSettingsProvider
                 ShowPhotoViewerPreviousNextButtons = showPhotoViewerPreviousNextButtons,
                 CategoryButtons = categoryButtons,
                 RotationButtons = rotationButtons,
+                StretchThumbnailToFit = stretchThumbnailToFit,
                 PreloadImagesWhileScrolling = preloadImagesWhileScrolling
             };
     }
@@ -232,6 +235,8 @@ public sealed record DefaultUserSettings
     public bool? CategoryButtons { get; init; }
 
     public bool? RotationButtons { get; init; }
+
+    public bool? StretchThumbnailToFit { get; init; }
 
     public bool? PreloadImagesWhileScrolling { get; init; }
 }

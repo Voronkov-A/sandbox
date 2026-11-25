@@ -1,8 +1,8 @@
-using System.Collections.ObjectModel;
 using System.Text.Json;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Picshare.Models;
 using Picshare.Services;
 
 namespace Picshare.ViewModels;
@@ -10,8 +10,8 @@ namespace Picshare.ViewModels;
 public partial class MainViewModel
 {
     private static readonly HttpClient AiHttpClient = AiHttpClientFactory.Create();
-    private CancellationTokenSource? _aiDuplicateCancellation;
-    private Guid? _aiDuplicateLongRunningOperationId;
+    private CancellationTokenSource? _aiPhotoCancellation;
+    private Guid? _aiPhotoLongRunningOperationId;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAlbumModalDialogsVisible))]
@@ -19,187 +19,256 @@ public partial class MainViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAlbumModalDialogsVisible))]
+    private bool _isAiRotationDialogVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAlbumModalDialogsVisible))]
     [NotifyPropertyChangedFor(nameof(IsAlbumProgressDialogsVisible))]
-    [NotifyPropertyChangedFor(nameof(CanFindAiDuplicates))]
-    [NotifyPropertyChangedFor(nameof(CanStartAiDuplicateDetection))]
-    [NotifyCanExecuteChangedFor(nameof(OpenAiDuplicateDialogCommand))]
-    [NotifyCanExecuteChangedFor(nameof(FindAiDuplicatesCommand))]
-    private bool _isAiDuplicateProgressVisible;
+    private bool _isAiPhotoProgressVisible;
 
     [ObservableProperty] private string _aiDuplicatePrompt = "";
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasAiDuplicateDialogMessage))]
-    private string _aiDuplicateDialogMessage = "";
-    [ObservableProperty] private string _aiDuplicateProgressMessage = "";
-    [ObservableProperty] private int _aiDuplicateProgressValue;
-    [ObservableProperty] private int _aiDuplicateProgressMaximum = 1;
+    [ObservableProperty] private string _aiRotationPrompt = "";
+    [ObservableProperty] private string _aiPhotoProgressTitle = "";
+    [ObservableProperty] private string _aiPhotoProgressMessage = "";
+    [ObservableProperty] private int _aiPhotoProgressValue;
+    [ObservableProperty] private int _aiPhotoProgressMaximum = 1;
 
-    public ObservableCollection<AiDuplicateCategoryViewModel> AiDuplicateCategories { get; } = new();
-    public bool HasAiDuplicateDialogMessage => !string.IsNullOrEmpty(AiDuplicateDialogMessage);
-    public bool CanFindAiDuplicates => CanModifyFeedback && !IsBusy && !IsAiDuplicateProgressVisible &&
-        Photos?.Where(photo => !photo.IsFrozen).Take(2).Count() == 2;
-    public bool CanStartAiDuplicateDetection => CanFindAiDuplicates && AiDuplicateCategories?.Any(category => category.IsSelected) == true;
+    private bool CanRunAiPhotoAction => !IsBusy && !IsAiPhotoProgressVisible;
+    public bool CanFindAiDuplicates => CanModifyFeedback && CanRunAiPhotoAction && GetAiDuplicateCandidates().Count >= 2;
+    public bool CanRotateWithAi => CanRunAiPhotoAction && Photos?.Any(photo => photo.IsSelectedForBulk) == true;
+
+    private IReadOnlyList<AiDuplicateCandidate> GetAiDuplicateCandidates()
+    {
+        if (Photos is null) return [];
+        var members = GetSelectedPhotos().SelectMany(GetDuplicateGroupMembers).Distinct().ToList();
+        if (members.Any(photo => photo.IsFrozen)) return [];
+        var ids = members.Select(photo => photo.PhotoId).ToHashSet(StringComparer.Ordinal);
+        return GetVisiblePhotos().Where(photo => ids.Contains(photo.PhotoId))
+            .Select(photo => GetDuplicateGroupMembers(photo).ToList())
+            // Freeze one representative per existing group for this operation. The workflow can
+            // still randomly sample representatives from newly merged groups in later iterations.
+            .Select(group => new AiDuplicateCandidate(group.Select(photo => photo.PhotoId).ToList(), group[0].PhotoId)).ToList();
+    }
 
     [RelayCommand(CanExecute = nameof(CanFindAiDuplicates))]
     private void OpenAiDuplicateDialog()
     {
-        AiDuplicateCategories.Clear();
-        foreach (var category in new[]
-        {
-            new AiDuplicateCategoryViewModel("", "Todo", true),
-            new AiDuplicateCategoryViewModel("nice", "Nice", false),
-            new AiDuplicateCategoryViewModel("ok", "Okay", false),
-            new AiDuplicateCategoryViewModel("trash", "Trash", false)
-        })
-        {
-            category.PropertyChanged += (_, _) => NotifyAiDuplicateAvailability();
-            AiDuplicateCategories.Add(category);
-        }
+        if (!CanFindAiDuplicates) return;
         AiDuplicatePrompt = "";
-        AiDuplicateDialogMessage = "";
         IsAiDuplicateDialogVisible = true;
-        NotifyAiDuplicateAvailability();
     }
 
-    [RelayCommand]
-    private void CancelAiDuplicateDialog() => IsAiDuplicateDialogVisible = false;
+    [RelayCommand(CanExecute = nameof(CanRotateWithAi))]
+    private void OpenAiRotationDialog()
+    {
+        if (!CanRotateWithAi) return;
+        AiRotationPrompt = "";
+        IsAiRotationDialogVisible = true;
+    }
 
-    [RelayCommand]
-    private void CancelAiDuplicateDetection() => _aiDuplicateCancellation?.Cancel();
+    [RelayCommand] private void CancelAiDuplicateDialog() => IsAiDuplicateDialogVisible = false;
+    [RelayCommand] private void CancelAiRotationDialog() => IsAiRotationDialogVisible = false;
+    [RelayCommand] private void CancelAiPhotoOperation() => _aiPhotoCancellation?.Cancel();
 
     private void NotifyAiDuplicateAvailability()
     {
         OnPropertyChanged(nameof(CanFindAiDuplicates));
-        OnPropertyChanged(nameof(CanStartAiDuplicateDetection));
+        OnPropertyChanged(nameof(CanRotateWithAi));
         OpenAiDuplicateDialogCommand.NotifyCanExecuteChanged();
+        OpenAiRotationDialogCommand.NotifyCanExecuteChanged();
         FindAiDuplicatesCommand.NotifyCanExecuteChanged();
+        RotateWithAiCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnCanModifyFeedbackChanged(bool value) => NotifyAiDuplicateAvailability();
     partial void OnIsBusyChanged(bool value) => NotifyAiDuplicateAvailability();
+    partial void OnIsAiPhotoProgressVisibleChanged(bool value) => NotifyAiDuplicateAvailability();
 
-    [RelayCommand(CanExecute = nameof(CanStartAiDuplicateDetection))]
-    private async Task FindAiDuplicatesAsync()
+    [RelayCommand(CanExecute = nameof(CanFindAiDuplicates))]
+    private Task FindAiDuplicatesAsync() => RunAiPhotoActionAsync(findDuplicates: true);
+
+    [RelayCommand(CanExecute = nameof(CanRotateWithAi))]
+    private Task RotateWithAiAsync() => RunAiPhotoActionAsync(findDuplicates: false);
+
+    private async Task RunAiPhotoActionAsync(bool findDuplicates)
     {
-        if (!CanStartAiDuplicateDetection || _feedbackSession is not { } session ||
+        if (!(findDuplicates ? CanFindAiDuplicates : CanRotateWithAi) || _feedbackSession is not { } session ||
             _feedbackDatabase is not { } database || _currentManifest is not { } manifest) return;
-        var categories = AiDuplicateCategories.Where(category => category.IsSelected).Select(category => category.Category).ToHashSet(StringComparer.Ordinal);
-        var candidates = GetVisiblePhotos().Where(photo => categories.Contains(photo.Category))
-            .Select(photo => GetDuplicateGroupMembers(photo).ToList())
-            .Where(members => members.All(photo => !photo.IsFrozen))
-            .Select(members => new AiDuplicateCandidate(members.Select(photo => photo.PhotoId).ToList(),
-                members.FirstOrDefault(photo => photo.IsBestInDuplicateGroup)?.PhotoId)).ToList();
-        if (candidates.Count < 2)
-        {
-            AiDuplicateDialogMessage = "Select categories containing at least two editable photos or duplicate groups.";
-            return;
-        }
-
-        var snapshot = JsonSerializer.Serialize(database);
-        var ids = candidates.SelectMany(candidate => candidate.PhotoIds).ToHashSet(StringComparer.Ordinal);
-        // Snapshot UI-owned properties before moving image work to a worker thread.
-        var sources = Photos.Where(photo => ids.Contains(photo.PhotoId)).ToDictionary(photo => photo.PhotoId,
-            photo => (photo.AlbumId, CacheFileName: GetFullPhotoCacheFileName(photo), photo.DownloadUrl, photo.RotationDegrees), StringComparer.Ordinal);
-        var prompt = AiDuplicatePrompt;
+        var candidates = findDuplicates ? GetAiDuplicateCandidates() : [];
+        var representativeIds = candidates.Select(candidate => candidate.BestPhotoId!).ToHashSet(StringComparer.Ordinal);
+        var photos = (findDuplicates ? Photos.Where(photo => representativeIds.Contains(photo.PhotoId)) : GetSelectedPhotos()).ToList();
+        var sources = photos.ToDictionary(photo => photo.PhotoId,
+            photo => new AiPhotoSource(photo.AlbumId, GetFullPhotoCacheFileName(photo), photo.DownloadUrl, photo.RotationDegrees), StringComparer.Ordinal);
+        var orientations = photos.Select(photo => new AiRotationCandidate(photo.PhotoId, photo.RotationDegrees,
+            photo.HasKnownOrientation || database.PhotoRotations.ContainsKey(photo.PhotoId))).ToList();
+        var context = new AiFeedbackSnapshot(manifest, session, database, JsonSerializer.Serialize(database), findDuplicates);
+        var kind = findDuplicates ? LongRunningOperationKind.AiDuplicateDetection : LongRunningOperationKind.AiRotation;
+        var prompt = findDuplicates ? AiDuplicatePrompt : AiRotationPrompt;
         using var cancellation = new CancellationTokenSource();
-        _aiDuplicateCancellation = cancellation;
+        _aiPhotoCancellation = cancellation;
         IsAiDuplicateDialogVisible = false;
-        IsAiDuplicateProgressVisible = true;
-        AiDuplicateProgressValue = 0;
-        AiDuplicateProgressMaximum = 1;
-        AiDuplicateProgressMessage = "Preparing photos...";
+        IsAiRotationDialogVisible = false;
+        IsAiPhotoProgressVisible = true;
+        AiPhotoProgressTitle = findDuplicates ? "Finding duplicates with AI" : "Rotating with AI";
+        AiPhotoProgressMessage = "Preparing selected photos...";
+        AiPhotoProgressValue = 0;
+        AiPhotoProgressMaximum = 1;
+        var savedChanges = false;
+        var progressPhase = 0;
         try
         {
             var settings = _settingsProvider.Ai;
             if (string.IsNullOrWhiteSpace(settings.ApiKey))
-                throw new InvalidOperationException("Configure ai.apiKey in picshare.settings.json before finding duplicates with AI.");
-            var diagnostics = new AiDuplicateDiagnostics(DiagnosticLogging.Current);
-            IAiDuplicateDetector detector = new OpenAiDuplicateDetector(AiHttpClient, settings.ApiKey, settings.Model ?? "gpt-6-luna", diagnostics);
+                throw new InvalidOperationException("Configure ai.apiKey in picshare.settings.json before using AI photo actions.");
             var options = new AiDuplicateOptions(settings.BatchSize ?? 50, settings.MaxImageDimension ?? 512);
             options.Validate();
-            await using var operation = await BeginLongRunningOperationAsync(LongRunningOperationKind.AiDuplicateDetection,
-                "Find duplicates with AI", AiDuplicateProgressMessage, 0, 1, cancellation.Token);
-            var workflow = new AiDuplicateDetectionWorkflow(detector, options, diagnostics: diagnostics);
-            var result = await Task.Run(() => workflow.FindDuplicatesAsync(candidates, async (id, maxDimension, token) =>
+            var diagnostics = new AiDuplicateDiagnostics(DiagnosticLogging.Current, findDuplicates ? "AI.Duplicates" : "AI.Rotation");
+            IAiOrientationDetector orientationDetector = new OpenAiOrientationDetector(AiHttpClient, settings.ApiKey, settings.Model ?? "gpt-6-luna", diagnostics);
+            await using var operation = await BeginLongRunningOperationAsync(kind, AiPhotoProgressTitle,
+                AiPhotoProgressMessage, 0, 1, cancellation.Token);
+
+            async Task<byte[]> LoadImage(string id, int size, CancellationToken token)
             {
                 var source = sources[id];
                 using var bytes = new MemoryStream();
                 await _imageCache.CopyOriginalToAsync(source.AlbumId, source.CacheFileName, source.DownloadUrl,
                     _imageHttpClient, bytes, token).ConfigureAwait(false);
                 bytes.Position = 0;
-                return AiPhotoImageEncoder.Encode(bytes, maxDimension, source.RotationDegrees, token);
-            }, prompt, progress => Dispatcher.UIThread.Post(() =>
-            {
-                if (!ReferenceEquals(_aiDuplicateCancellation, cancellation) || cancellation.IsCancellationRequested) return;
-                AiDuplicateProgressMaximum = progress.BatchCount;
-                AiDuplicateProgressValue = progress.Batch;
-                AiDuplicateProgressMessage = $"Iteration {progress.Iteration} of {AiDuplicateDetectionWorkflow.MaximumIterations}, batch {Math.Min(progress.Batch + 1, progress.BatchCount)} of {progress.BatchCount}";
-                UpdateLongRunningOperation(_aiDuplicateLongRunningOperationId, LongRunningOperationKind.AiDuplicateDetection,
-                    "Find duplicates with AI", AiDuplicateProgressMessage, progress.Batch, progress.BatchCount);
-            }, DispatcherPriority.Background), cancellation.Token), cancellation.Token);
-
-            cancellation.Token.ThrowIfCancellationRequested();
-            await _feedbackSyncGate.WaitAsync(cancellation.Token);
-            try
-            {
-                if (!ReferenceEquals(_currentManifest, manifest) || !ReferenceEquals(_feedbackSession, session) ||
-                    !ReferenceEquals(_feedbackDatabase, database) || !CanModifyFeedback || JsonSerializer.Serialize(database) != snapshot)
-                {
-                    if (ReferenceEquals(_aiDuplicateCancellation, cancellation))
-                        Status = "Album feedback changed during AI analysis. Run Find duplicates with AI again.";
-                    return;
-                }
-                if (result.Count == 0)
-                {
-                    Status = "AI found no new duplicate groups.";
-                    return;
-                }
-
-                var updated = AiDuplicateFeedbackMerger.Merge(database, result, ids);
-                cancellation.Token.ThrowIfCancellationRequested();
-                AiDuplicateProgressMessage = "Saving duplicate groups...";
-                var undo = BeginFeedbackUndo("Find duplicates with AI", result.SelectMany(group => group));
-                // Commit the complete result once. Cancellation applies before this persistence boundary.
-                await _reviewerFeedbackService.RestoreLocalDatabaseAsync(session, updated, CancellationToken.None);
-                // A deep link can switch albums even while the modal blocks ordinary UI input.
-                if (!ReferenceEquals(_currentManifest, manifest) || !ReferenceEquals(_feedbackSession, session) ||
-                    !ReferenceEquals(_feedbackDatabase, database)) return;
-                _feedbackDatabase = updated;
-                ClearBulkPhotoSelection();
-                ApplyFeedbackDatabaseToPhotos();
-                UpdateCurrentPhotoActionVisibility();
-                CompleteFeedbackUndo(undo);
-                Status = $"AI marked {result.Count} new duplicate group(s).";
+                return AiPhotoImageEncoder.Encode(bytes, size, source.RotationDegrees, token);
             }
-            finally { _feedbackSyncGate.Release(); }
-            _ = SyncFeedbackAsync();
+
+            void ReportProgress(string message, int value, int maximum, int phase)
+            {
+                if (Volatile.Read(ref progressPhase) > phase) return;
+                Volatile.Write(ref progressPhase, phase);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!ReferenceEquals(_aiPhotoCancellation, cancellation) || cancellation.IsCancellationRequested ||
+                        Volatile.Read(ref progressPhase) != phase) return;
+                    AiPhotoProgressMaximum = Math.Max(1, maximum);
+                    AiPhotoProgressValue = value;
+                    AiPhotoProgressMessage = message;
+                    UpdateLongRunningOperation(_aiPhotoLongRunningOperationId, kind, AiPhotoProgressTitle, message, value, Math.Max(1, maximum));
+                }, DispatcherPriority.Background);
+            }
+
+            void OrientationProgress(AiRotationProgress progress) => ReportProgress(
+                $"Checking orientation: batch {Math.Min(progress.Batch + 1, progress.BatchCount)} of {progress.BatchCount}",
+                progress.CompletedImages, progress.TotalImages, phase: 0);
+
+            async Task PersistRotations(IReadOnlyDictionary<string, int> rotations, CancellationToken token)
+            {
+                if (rotations.Count == 0) return;
+                Volatile.Write(ref progressPhase, 1);
+                AiPhotoProgressMessage = "Saving image orientations...";
+                await PersistAiFeedbackAsync(context, rotations.Keys, current =>
+                {
+                    var updated = JsonSerializer.Deserialize<ReviewerFeedbackDatabase>(JsonSerializer.Serialize(current))!;
+                    foreach (var (id, rotation) in rotations)
+                    {
+                        updated.PhotoRotations[id] = rotation;
+                    }
+                    return updated;
+                }, "Rotate with AI", clearSelection: false, token);
+                savedChanges = true;
+                foreach (var (id, rotation) in rotations) sources[id] = sources[id] with { RotationDegrees = rotation };
+            }
+
+            if (findDuplicates)
+            {
+                IAiDuplicateDetector duplicateDetector = new OpenAiDuplicateDetector(AiHttpClient, settings.ApiKey, settings.Model ?? "gpt-6-luna", diagnostics);
+                var workflow = new AiPreparedDuplicateWorkflow(orientationDetector, duplicateDetector, options, diagnostics);
+                var result = await workflow.FindDuplicatesAsync(candidates, orientations, LoadImage, PersistRotations, prompt, OrientationProgress,
+                    progress => ReportProgress($"Finding duplicates: iteration {progress.Iteration} of {AiDuplicateDetectionWorkflow.MaximumIterations}, batch {Math.Min(progress.Batch + 1, progress.BatchCount)} of {progress.BatchCount}",
+                        progress.Batch, progress.BatchCount, phase: 2), cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (result.Count > 0)
+                {
+                    Volatile.Write(ref progressPhase, 3);
+                    AiPhotoProgressMessage = "Saving duplicate groups...";
+                    var allowedIds = candidates.SelectMany(candidate => candidate.PhotoIds).ToHashSet(StringComparer.Ordinal);
+                    await PersistAiFeedbackAsync(context, result.SelectMany(group => group),
+                        current => AiDuplicateFeedbackMerger.Merge(current, result, allowedIds), "Find duplicates with AI", clearSelection: true, cancellation.Token);
+                    savedChanges = true;
+                }
+                Status = result.Count == 0 ? "AI found no new duplicate groups." : $"AI marked {result.Count} new duplicate group(s).";
+            }
+            else
+            {
+                var rotations = await Task.Run(() => new AiPhotoOrientationWorkflow(orientationDetector, options, diagnostics)
+                    .FindRotationsAsync(orientations, LoadImage, prompt, OrientationProgress, cancellation.Token), cancellation.Token);
+                await PersistRotations(rotations, cancellation.Token);
+                Status = "AI rotation complete.";
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (ReferenceEquals(_aiDuplicateCancellation, cancellation)) Status = "AI duplicate detection cancelled.";
+            if (ReferenceEquals(_aiPhotoCancellation, cancellation)) Status = "AI photo action cancelled.";
         }
         catch (Exception ex)
         {
             DiagnosticLogging.LogException(ex);
-            if (ReferenceEquals(_aiDuplicateCancellation, cancellation)) Status = $"Could not find duplicates with AI: {ex.Message}";
+            if (ReferenceEquals(_aiPhotoCancellation, cancellation)) Status = $"Could not complete AI photo action: {ex.Message}";
         }
         finally
         {
-            if (ReferenceEquals(_aiDuplicateCancellation, cancellation))
+            if (ReferenceEquals(_aiPhotoCancellation, cancellation))
             {
-                _aiDuplicateCancellation = null;
-                IsAiDuplicateProgressVisible = false;
-                ClearLongRunningOperation(LongRunningOperationKind.AiDuplicateDetection);
+                _aiPhotoCancellation = null;
+                IsAiPhotoProgressVisible = false;
+                ClearLongRunningOperation(kind);
             }
+            if (savedChanges && ReferenceEquals(_feedbackSession, session)) _ = SyncFeedbackAsync();
         }
     }
 
-    private void ClearAiDuplicateState()
+    private async Task PersistAiFeedbackAsync(AiFeedbackSnapshot context, IEnumerable<string> affectedIds,
+        Func<ReviewerFeedbackDatabase, ReviewerFeedbackDatabase> update, string description, bool clearSelection, CancellationToken token)
     {
-        _aiDuplicateCancellation?.Cancel();
-        _aiDuplicateCancellation = null;
+        await _feedbackSyncGate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_currentManifest, context.Manifest) || !ReferenceEquals(_feedbackSession, context.Session) ||
+                !ReferenceEquals(_feedbackDatabase, context.Database) || (context.RequiresEditableFeedback && !CanModifyFeedback) ||
+                JsonSerializer.Serialize(context.Database) != context.Json)
+                throw new InvalidOperationException("Album feedback changed during AI analysis. Run the action again.");
+            var updated = update(context.Database);
+            var undo = BeginFeedbackUndo(description, affectedIds);
+            // Finish a complete local write once committing; cancellation applies before this boundary.
+            await _reviewerFeedbackService.RestoreLocalDatabaseAsync(context.Session, updated, CancellationToken.None);
+            if (!ReferenceEquals(_currentManifest, context.Manifest) || !ReferenceEquals(_feedbackSession, context.Session) ||
+                !ReferenceEquals(_feedbackDatabase, context.Database)) throw new OperationCanceledException(token);
+            _feedbackDatabase = updated;
+            context.Database = updated;
+            context.Json = JsonSerializer.Serialize(updated);
+            if (clearSelection) ClearBulkPhotoSelection();
+            ApplyFeedbackDatabaseToPhotos();
+            UpdateCurrentPhotoActionVisibility();
+            UpdateBulkPhotoSelectionState();
+            CompleteFeedbackUndo(undo);
+        }
+        finally { _feedbackSyncGate.Release(); }
+    }
+
+    private void ClearAiPhotoOperationState()
+    {
+        _aiPhotoCancellation?.Cancel();
+        _aiPhotoCancellation = null;
         IsAiDuplicateDialogVisible = false;
-        IsAiDuplicateProgressVisible = false;
-        ClearLongRunningOperation(LongRunningOperationKind.AiDuplicateDetection);
+        IsAiRotationDialogVisible = false;
+        IsAiPhotoProgressVisible = false;
+        _aiPhotoLongRunningOperationId = null;
+    }
+
+    private sealed record AiPhotoSource(string AlbumId, string CacheFileName, string DownloadUrl, int RotationDegrees);
+    private sealed class AiFeedbackSnapshot(AlbumManifest manifest, ReviewerFeedbackSession session,
+        ReviewerFeedbackDatabase database, string json, bool requiresEditableFeedback)
+    {
+        public AlbumManifest Manifest { get; } = manifest;
+        public ReviewerFeedbackSession Session { get; } = session;
+        public ReviewerFeedbackDatabase Database { get; set; } = database;
+        public string Json { get; set; } = json;
+        public bool RequiresEditableFeedback { get; } = requiresEditableFeedback;
     }
 }

@@ -81,6 +81,7 @@ public partial class AlbumPhotoViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ImageTransform))]
     private Bitmap? _image;
 
     [ObservableProperty]
@@ -111,7 +112,13 @@ public partial class AlbumPhotoViewModel : ObservableObject
     private bool _isFrozen;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ImageTransform))]
     private int _rotationDegrees;
+
+    public ITransform ImageTransform => PhotoDisplayTransform.Create(_imageLease?.ExifOrientation ?? 1, RotationDegrees);
+
+    [ObservableProperty]
+    private bool _hasKnownOrientation;
 
     [ObservableProperty]
     private int _score;

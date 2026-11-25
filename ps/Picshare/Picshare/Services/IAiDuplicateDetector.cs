@@ -13,7 +13,8 @@ public sealed record AiDuplicateCandidate(IReadOnlyList<string> PhotoIds, string
 
 public sealed record AiDuplicateProgress(int Iteration, int Batch, int BatchCount);
 
-public sealed record AiDuplicateOptions(int BatchSize = 50, int MaxImageDimension = 512)
+public sealed record AiDuplicateOptions(int BatchSize = 50, int MaxImageDimension = 512,
+    bool SkipKnownOrientations = false) // Temporarily disabled for manual agent evaluation.
 {
     public void Validate()
     {

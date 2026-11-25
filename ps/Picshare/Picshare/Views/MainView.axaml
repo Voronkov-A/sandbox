@@ -6,7 +6,8 @@
              xmlns:views="clr-namespace:Picshare.Views"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="700"
              x:Class="Picshare.Views.MainView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:MainViewModel"
+             views:PhotoThumbnailImage.StretchThumbnailToFit="{Binding StretchThumbnailToFit}">
   <Design.DataContext>
     <vm:MainViewModel />
   </Design.DataContext>
@@ -43,15 +44,11 @@
                   <Border Background="#01000000"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch">
-                    <Image Source="{Binding Image}"
-                           Stretch="UniformToFill"
+                    <views:PhotoThumbnailImage Source="{Binding Image}"
                            HorizontalAlignment="Stretch"
                            VerticalAlignment="Stretch"
-                           RenderTransformOrigin="50%,50%">
-                      <Image.RenderTransform>
-                        <RotateTransform Angle="{Binding RotationDegrees}"/>
-                      </Image.RenderTransform>
-                    </Image>
+                           RenderTransformOrigin="50%,50%"
+                           Orientation="{Binding ImageTransform}"/>
                   </Border>
                 </Button>
                 <Grid Width="70"
@@ -108,8 +105,10 @@
                             BorderBrush="#27343B"
                             BorderThickness="1"
                             ClipToBounds="True">
-                      <Image Source="{Binding DuplicateStackPhoto.Image, FallbackValue={x:Null}}"
-                             Stretch="UniformToFill"/>
+                      <views:PhotoThumbnailImage x:Name="DuplicateStackImage"
+                             Source="{Binding DuplicateStackPhoto.Image, FallbackValue={x:Null}}"
+                             RenderTransformOrigin="50%,50%"
+                             Orientation="{Binding DuplicateStackPhoto.ImageTransform, FallbackValue={x:Null}}"/>
                     </Border>
                     <TextBlock Text="{Binding DuplicateGroupCountText}"
                                HorizontalAlignment="Center"

@@ -4,7 +4,8 @@
              xmlns:views="clr-namespace:Picshare.Views"
              xmlns:converters="clr-namespace:Avalonia.Data.Converters;assembly=Avalonia.Base"
              x:Class="Picshare.Views.PhotoViewerView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:MainViewModel"
+             views:PhotoThumbnailImage.StretchThumbnailToFit="{Binding StretchThumbnailToFit}">
   <UserControl.Styles>
     <Style Selector="Button.footer-action">
       <Setter Property="Background" Value="White"/>
@@ -47,11 +48,8 @@
                 <Image x:Name="PhotoViewerImageControl"
                        Source="{Binding PhotoViewerImage}"
                        Stretch="Uniform"
-                       RenderTransformOrigin="50%,50%">
-                  <Image.RenderTransform>
-                    <RotateTransform Angle="{Binding PhotoViewerRotationDegrees}"/>
-                  </Image.RenderTransform>
-                </Image>
+                       RenderTransformOrigin="50%,50%"
+                       RenderTransform="{Binding PhotoViewerImageTransform}"/>
               </Canvas>
             </ScrollViewer>
             <Grid Height="56"
@@ -259,13 +257,9 @@
                                   BorderThickness="{Binding CardBorderThickness}"
                                   ClipToBounds="True">
                             <Grid>
-                              <Image Source="{Binding Image}"
-                                     Stretch="UniformToFill"
-                                     RenderTransformOrigin="50%,50%">
-                                <Image.RenderTransform>
-                                  <RotateTransform Angle="{Binding RotationDegrees}"/>
-                                </Image.RenderTransform>
-                              </Image>
+                              <views:PhotoThumbnailImage Source="{Binding Image}"
+                                     RenderTransformOrigin="50%,50%"
+                                     Orientation="{Binding ImageTransform}"/>
                               <Border Width="22"
                                       Height="22"
                                       HorizontalAlignment="Right"
@@ -541,8 +535,9 @@
                             BorderBrush="#27343B"
                             BorderThickness="1"
                             ClipToBounds="True">
-                      <Image Source="{Binding PreviousRecentPhotoIconImage}"
-                             Stretch="UniformToFill"/>
+                      <views:PhotoThumbnailImage Source="{Binding PreviousRecentPhotoIconImage}"
+                             RenderTransformOrigin="50%,50%"
+                             Orientation="{Binding PreviousRecentPhotoIconTransform}"/>
                     </Border>
                   </Button>
 

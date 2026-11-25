@@ -52,14 +52,17 @@ public sealed partial class PhotoViewerSwipeTests
         var legacy = JsonSerializer.Deserialize<LocalUserSettings>("{}", options)!;
         Assert.Null(legacy.CategoryButtons);
         Assert.Null(legacy.RotationButtons);
+        Assert.Null(legacy.StretchThumbnailToFit);
         Assert.Null(legacy.PreloadImagesWhileScrolling);
         legacy.CategoryButtons = false;
         legacy.RotationButtons = true;
+        legacy.StretchThumbnailToFit = false;
         legacy.PreloadImagesWhileScrolling = false;
         var saved = JsonSerializer.Serialize(legacy, options);
         var loaded = JsonSerializer.Deserialize<LocalUserSettings>(saved, options)!;
         Assert.False(loaded.CategoryButtons);
         Assert.True(loaded.RotationButtons);
+        Assert.False(loaded.StretchThumbnailToFit);
         Assert.False(loaded.PreloadImagesWhileScrolling);
     }
 
@@ -260,6 +263,28 @@ public sealed partial class PhotoViewerSwipeTests
             Assert.Equal(DiagnosticLogLevel.Debug, DiagnosticLogging.Current.MinimumLevel);
         }
         finally { DiagnosticLogging.Current.MinimumLevel = previous; }
+    }
+
+    [Fact]
+    public void ThumbnailDefaults_ExplicitFalseOverridesTrueAndSurvivesPartialOverrides()
+    {
+        var settings = Merge(new PicshareSettings
+        {
+            DefaultSettings = new DefaultUserSettings { StretchThumbnailToFit = true }
+        }, new PicshareSettings
+        {
+            DefaultSettings = new DefaultUserSettings { StretchThumbnailToFit = false }
+        });
+        settings = Merge(settings, new PicshareSettings
+        {
+            DefaultSettings = new DefaultUserSettings { RotationButtons = true }
+        });
+        Assert.False(settings.DefaultSettings!.StretchThumbnailToFit);
+        var isolated = Merge(new PicshareSettings(), new PicshareSettings
+        {
+            DefaultSettings = new DefaultUserSettings { StretchThumbnailToFit = false }
+        });
+        Assert.False(isolated.DefaultSettings!.StretchThumbnailToFit);
     }
 
     private static PicshareSettings Merge(PicshareSettings current, PicshareSettings next)

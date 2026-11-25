@@ -7,6 +7,9 @@ public sealed class AlbumImageListLoader : IDisposable
 {
     private readonly ImageCacheService _imageCache;
     private readonly HttpClient _httpClient;
+    private readonly Action<string>? _logIdleState;
+    private int _idleDiagnosticPosted;
+    private string? _lastIdleDiagnostic;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _updates = new(0);
     private bool _isListLoadingPaused;
@@ -44,10 +47,11 @@ public sealed class AlbumImageListLoader : IDisposable
     private bool _disposed;
     private const int FullImageWarmupRadius = 8;
 
-    public AlbumImageListLoader(ImageCacheService imageCache, HttpClient httpClient)
+    public AlbumImageListLoader(ImageCacheService imageCache, HttpClient httpClient, Action<string>? logIdleState = null)
     {
         _imageCache = imageCache;
         _httpClient = httpClient;
+        _logIdleState = logIdleState;
     }
 
     public void SetPhotos(IReadOnlyList<AlbumPhotoViewModel> photos, int maximumParallelism)
@@ -952,6 +956,8 @@ public sealed class AlbumImageListLoader : IDisposable
                     continue;
                 }
 
+                if (kind == AlbumImageWorkerKind.Heavy) QueueIdleImageDiagnostics(generation);
+
                 await _updates.WaitAsync(cancellationToken);
                 if (Interlocked.Decrement(ref _pendingWorkerSignalCount) < 0)
                 {
@@ -980,6 +986,41 @@ public sealed class AlbumImageListLoader : IDisposable
                 }
             }
         }
+    }
+
+    private void QueueIdleImageDiagnostics(long generation)
+    {
+        if (_logIdleState is null || Interlocked.CompareExchange(ref _idleDiagnosticPosted, 1, 0) != 0) return;
+        // Snapshot immutable bitmap dimensions on the UI thread. Coalesce idle workers and
+        // log only changed summaries, without timers, photo names, URLs, or image data.
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _idleDiagnosticPosted, 0);
+            if (_disposed || !IsCurrentGeneration(generation)) return;
+            int active; int failed; int width; int height;
+            lock (_sync)
+            {
+                if (_isListLoadingPaused) return;
+                active = _activeImageWorks.Count;
+                failed = _failedVisibleKeys.Count;
+                width = _detailedThumbnailPixelWidth;
+                height = _detailedThumbnailPixelHeight;
+            }
+            var photos = GetViewportPhotos();
+            if (photos.Count == 0) return;
+            var detailed = photos.Count(photo => photo.Image is not null && photo.IsFullImageLoaded);
+            var fast = photos.Count(photo => photo.Image is not null && !photo.IsFullImageLoaded);
+            var busy = photos.Count(photo => photo.IsImageLoadBusyAtomic());
+            var loadingOriginal = photos.Count(photo => photo.OriginalImageStatus == AlbumImageItemStatus.Loading);
+            var loadingDetailed = photos.Count(photo => photo.DetailedThumbnailStatus == AlbumImageItemStatus.Loading);
+            var sizes = string.Join(",", photos.Where(photo => photo.Image is not null)
+                .GroupBy(photo => photo.Image!.PixelSize).OrderBy(group => group.Key.Width).ThenBy(group => group.Key.Height)
+                .Take(8).Select(group => $"{group.Key.Width}x{group.Key.Height}:{group.Count()}"));
+            var summary = $"Thumbnail workers idle; generation={generation}; visibleOrPriority={photos.Count}; detailed={detailed}; fast={fast}; missing={photos.Count - detailed - fast}; busy={busy}; active={active}; loadingOriginal={loadingOriginal}; loadingDetailed={loadingDetailed}; skippedVisibleFailures={failed}; requestedPixels={width}x{height}; displayedPixelSizes=[{sizes}]";
+            if (summary == _lastIdleDiagnostic) return;
+            _lastIdleDiagnostic = summary;
+            _logIdleState(summary);
+        }, DispatcherPriority.Background);
     }
 
     private async Task<bool> TryRunNextWorkItemAsync(AlbumImageWorkerKind kind, long generation, CancellationToken cancellationToken)

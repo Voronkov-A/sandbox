@@ -768,7 +768,7 @@ public sealed class ImageCacheServiceWarmupTests
         };
         var handler = new BytesHandler(PngBytes);
         using var httpClient = new HttpClient(handler);
-        await WriteCacheFileAsync(imageCache, "album", "photo-1-detailed-220x150.jpg", [1, 2, 3, 4]);
+        await WriteCacheFileAsync(imageCache, "album", "photo-1-detailed-220x150-exif.jpg", [1, 2, 3, 4]);
 
         var result = await imageCache.LoadDetailedThumbnailBitmapAsync(
             "album",
@@ -1106,6 +1106,25 @@ public sealed class ImageCacheServiceWarmupTests
         Assert.Equal(1, cachedLoad.Bitmap.Bitmap.PixelSize.Height);
         cachedLoad.Bitmap.Dispose();
         Assert.Equal(0, GetBitmapCacheEntryCount(imageCache));
+    }
+
+    [Fact]
+    public async Task DetailedThumbnail_IgnoresLegacyDerivedPixelsThatLostExifOrientation()
+    {
+        using var temp = new TempDirectory();
+        var cache = new ImageCacheService(temp.Path);
+        await WriteCacheFileAsync(cache, "album", "photo-detailed-220x150.jpg", ExifImageFixture.Jpeg(null));
+        using var client = new HttpClient(new BytesHandler(ExifImageFixture.Jpeg(6)));
+        var result = await cache.LoadDetailedThumbnailBitmapAsync("album", "photo", "photo-full.jpg", "https://example.invalid/photo.jpg",
+            client, AlbumImageCacheReadMode.Eager, AlbumImageCacheReadMode.Eager, default);
+        using (result.Bitmap)
+        using (var pixels = ExifDisplayTests.ReadPixels(result.Bitmap.Bitmap))
+        {
+            Assert.Equal(40, pixels.Width);
+            Assert.Equal(80, pixels.Height);
+            ExifImageFixture.AssertCorners(pixels, 6);
+        }
+        await cache.ClearAlbumAsync("album");
     }
 
     private static async Task WriteCacheFileAsync(ImageCacheService imageCache, string albumId, string cacheFileName, byte[] bytes)

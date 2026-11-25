@@ -180,6 +180,9 @@ public partial class MainViewModel : ViewModelBase
     private bool _rotationButtons = true;
 
     [ObservableProperty]
+    private bool _stretchThumbnailToFit;
+
+    [ObservableProperty]
     private bool _preloadImagesWhileScrolling;
 
     [ObservableProperty]
@@ -240,17 +243,22 @@ public partial class MainViewModel : ViewModelBase
     private string _photoViewerStatus = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PhotoViewerImageTransform))]
+    [NotifyPropertyChangedFor(nameof(PhotoViewerImageSwapsAxes))]
     private Bitmap? _photoViewerImage;
     private AlbumImageBitmapLease? _photoViewerImageLease;
     private bool _isApplyingPhotoViewerImageLease;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviousRecentPhotoIconTransform))]
     private Bitmap? _previousRecentPhotoIconImage;
     private AlbumImageBitmapLease? _previousRecentPhotoIconImageLease;
     private bool _isApplyingPreviousRecentPhotoIconImageLease;
     private long _previousRecentPhotoIconImageLoadVersion;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PhotoViewerImageTransform))]
+    [NotifyPropertyChangedFor(nameof(PhotoViewerImageSwapsAxes))]
     private int _photoViewerRotationDegrees;
 
     [ObservableProperty]
@@ -667,10 +675,10 @@ public partial class MainViewModel : ViewModelBase
     public bool HasCommitFeedbackMenuComment => !string.IsNullOrWhiteSpace(CommitFeedbackMenuComment);
 
     public bool IsAlbumProgressDialogsVisible =>
-        IsAlbumOpenProgressVisible || IsAlbumDownloadProgressVisible || IsAlbumCreationProgressVisible || IsAiDuplicateProgressVisible;
+        IsAlbumOpenProgressVisible || IsAlbumDownloadProgressVisible || IsAlbumCreationProgressVisible || IsAiPhotoProgressVisible;
 
     public bool IsAlbumModalDialogsVisible =>
-        IsAiDuplicateDialogVisible ||
+        IsAiDuplicateDialogVisible || IsAiRotationDialogVisible ||
         IsGoogleAuthorizationRequired ||
         IsAlbumDownloadDialogVisible ||
         IsAlbumProgressDialogsVisible ||
@@ -952,7 +960,8 @@ public partial class MainViewModel : ViewModelBase
         _albumLoader = new AlbumLoader(_imageHttpClient);
         _reviewerFeedbackService = new ReviewerFeedbackService(_settingsProvider.LocalStorageRootPath);
         _imageCache = new ImageCacheService(_settingsProvider.LocalStorageRootPath);
-        _albumImageListLoader = new AlbumImageListLoader(_imageCache, _imageHttpClient);
+        _albumImageListLoader = new AlbumImageListLoader(_imageCache, _imageHttpClient,
+            summary => DiagnosticLogging.Current.Write("Debug", "ImageLoading", summary));
         _albumDeletionService = new AlbumDeletionService(
             _reviewerFeedbackService,
             _imageCache,
@@ -976,6 +985,7 @@ public partial class MainViewModel : ViewModelBase
                 true;
             CategoryButtons = localSettings.CategoryButtons ?? _settingsProvider.DefaultSettings.CategoryButtons ?? !IsMobilePlatform;
             RotationButtons = localSettings.RotationButtons ?? _settingsProvider.DefaultSettings.RotationButtons ?? true;
+            StretchThumbnailToFit = localSettings.StretchThumbnailToFit ?? _settingsProvider.DefaultSettings.StretchThumbnailToFit ?? false;
             SwipeLeftAction = PhotoViewerActionOption.Find(localSettings.SwipeLeftAction, "next").Id;
             SwipeRightAction = PhotoViewerActionOption.Find(localSettings.SwipeRightAction, "previous").Id;
             SwipeTopAction = PhotoViewerActionOption.Find(localSettings.SwipeTopAction, "nice").Id;
@@ -3627,7 +3637,7 @@ public partial class MainViewModel : ViewModelBase
         bool syncImmediately)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ClearAiDuplicateState();
+        ClearAiPhotoOperationState();
         StopFeedbackSync();
         StopFlowMonitor();
         _currentManifest = manifest;
@@ -4213,6 +4223,8 @@ public partial class MainViewModel : ViewModelBase
                 right.AffectedPhotoIds.Order(StringComparer.Ordinal),
                 StringComparer.Ordinal) &&
             AreFeedbackUndoCategoriesEqual(left.Categories, right.Categories) &&
+            left.Rotations.OrderBy(rotation => rotation.PhotoId, StringComparer.Ordinal)
+                .SequenceEqual(right.Rotations.OrderBy(rotation => rotation.PhotoId, StringComparer.Ordinal)) &&
             AreDuplicateGroupsEqual(left.DuplicateGroups, right.DuplicateGroups);
     }
 
@@ -4339,7 +4351,9 @@ public partial class MainViewModel : ViewModelBase
             .Select(CloneDuplicateGroup)
             .ToList();
 
-        return new FeedbackUndoRegion(affectedIds, categories, duplicateGroups);
+        var rotations = affectedIds.Select(id => new FeedbackUndoRotationValue(id,
+            _feedbackDatabase.PhotoRotations.ContainsKey(id), _feedbackDatabase.PhotoRotations.GetValueOrDefault(id))).ToList();
+        return new FeedbackUndoRegion(affectedIds, categories, duplicateGroups, rotations);
     }
 
     private static void RestoreFeedbackUndoRegion(
@@ -4359,6 +4373,13 @@ public partial class MainViewModel : ViewModelBase
         }
 
         var affectedIdSet = region.AffectedPhotoIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var rotation in region.Rotations)
+        {
+            if (rotation.HadValue) database.PhotoRotations[rotation.PhotoId] = rotation.Value;
+            // Undoing an applied rotation is also an explicit preference. Returning to the
+            // former default must retain a known 0 so AI cannot overwrite that choice.
+            else if (database.PhotoRotations.ContainsKey(rotation.PhotoId)) database.PhotoRotations[rotation.PhotoId] = 0;
+        }
         database.DuplicateGroups.RemoveAll(group => group.PhotoIds.Any(affectedIdSet.Contains));
         database.DuplicateGroups.AddRange(region.DuplicateGroups.Select(CloneDuplicateGroup));
     }
@@ -4445,8 +4466,10 @@ public partial class MainViewModel : ViewModelBase
         }
 
         var photo = _selectedViewedPhoto;
+        var undo = BeginFeedbackUndo("Rotate photo", [photo.PhotoId]);
         var rotation = NormalizeRotationDegrees(photo.RotationDegrees + degrees);
         photo.RotationDegrees = rotation;
+        photo.HasKnownOrientation = true;
         PhotoViewerRotationDegrees = rotation;
 
         if (_feedbackSession is not null && _feedbackDatabase is not null)
@@ -4463,6 +4486,8 @@ public partial class MainViewModel : ViewModelBase
         Status = rotation == 0
             ? $"{photo.FileName} rotation reset."
             : $"{photo.FileName} rotated {rotation} degrees.";
+        CompleteFeedbackUndo(undo);
+        NotifyAiDuplicateAvailability();
     }
 
     private async Task SetSelectedPhotosCategoryAsync(string category)
@@ -4530,10 +4555,12 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
+        var undo = BeginFeedbackUndo("Rotate selected photos", photos.Select(photo => photo.PhotoId));
         foreach (var photo in photos)
         {
             var rotation = NormalizeRotationDegrees(photo.RotationDegrees + degrees);
             photo.RotationDegrees = rotation;
+            photo.HasKnownOrientation = true;
 
             if (_feedbackSession is null || _feedbackDatabase is null)
             {
@@ -4561,6 +4588,8 @@ public partial class MainViewModel : ViewModelBase
         Status = degrees < 0
             ? $"Rotated {photos.Count} selected photo(s) left."
             : $"Rotated {photos.Count} selected photo(s) right.";
+        CompleteFeedbackUndo(undo);
+        NotifyAiDuplicateAvailability();
     }
 
     private async Task MarkSelectedPhotosAsDuplicatesCoreAsync()
@@ -4853,6 +4882,7 @@ public partial class MainViewModel : ViewModelBase
         try
         {
             PreviousRecentPhotoIconImage = value?.Bitmap;
+            OnPropertyChanged(nameof(PreviousRecentPhotoIconTransform));
         }
         finally
         {
@@ -5633,7 +5663,7 @@ public partial class MainViewModel : ViewModelBase
 
     private void ClearOpenedAlbumState()
     {
-        ClearAiDuplicateState();
+        ClearAiPhotoOperationState();
         StopFeedbackSync();
         StopFlowMonitor();
         _currentManifest = null;
@@ -5762,6 +5792,7 @@ public partial class MainViewModel : ViewModelBase
                 _feedbackDatabase.PhotoRotations.TryGetValue(photo.PhotoId, out var rotation)
                     ? NormalizeRotationDegrees(rotation)
                     : 0;
+            photo.HasKnownOrientation = _feedbackDatabase?.PhotoRotations.ContainsKey(photo.PhotoId) == true;
             photo.Score = _feedbackDatabase is not null &&
                 _feedbackDatabase.PhotoScores.TryGetValue(photo.PhotoId, out var score)
                     ? score
@@ -6341,6 +6372,12 @@ public partial class MainViewModel : ViewModelBase
             maximum,
             cancellationToken);
 
+        if ((kind is LongRunningOperationKind.AiRotation or LongRunningOperationKind.AiDuplicateDetection) && cancellationToken.IsCancellationRequested)
+        {
+            await scope.DisposeAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         switch (kind)
         {
             case LongRunningOperationKind.AlbumOpen:
@@ -6358,7 +6395,8 @@ public partial class MainViewModel : ViewModelBase
                 _albumDownloadLongRunningOperationId = scope.OperationId;
                 break;
             case LongRunningOperationKind.AiDuplicateDetection:
-                _aiDuplicateLongRunningOperationId = scope.OperationId;
+            case LongRunningOperationKind.AiRotation:
+                _aiPhotoLongRunningOperationId = scope.OperationId;
                 break;
         }
 
@@ -6406,7 +6444,8 @@ public partial class MainViewModel : ViewModelBase
                 _albumDownloadLongRunningOperationId = null;
                 break;
             case LongRunningOperationKind.AiDuplicateDetection:
-                _aiDuplicateLongRunningOperationId = null;
+            case LongRunningOperationKind.AiRotation:
+                _aiPhotoLongRunningOperationId = null;
                 break;
         }
     }
@@ -7245,6 +7284,7 @@ public partial class MainViewModel : ViewModelBase
             ShowPhotoViewerPreviousNextButtons = ShowPhotoViewerPreviousNextButtons,
             CategoryButtons = CategoryButtons,
             RotationButtons = RotationButtons,
+            StretchThumbnailToFit = StretchThumbnailToFit,
             SwipeLeftAction = SelectedSwipeLeftAction.Id,
             SwipeRightAction = SelectedSwipeRightAction.Id,
             SwipeTopAction = SelectedSwipeTopAction.Id,
@@ -7461,6 +7501,8 @@ public partial class MainViewModel : ViewModelBase
     {
         PersistLocalUserSettingsIfReady();
     }
+
+    partial void OnStretchThumbnailToFitChanged(bool value) => PersistLocalUserSettingsIfReady();
 
     partial void OnPreloadImagesWhileScrollingChanged(bool value)
     {
@@ -7795,7 +7837,10 @@ public partial class MainViewModel : ViewModelBase
     private sealed record FeedbackUndoRegion(
         IReadOnlyList<string> AffectedPhotoIds,
         IReadOnlyList<FeedbackUndoCategoryValue> Categories,
-        IReadOnlyList<DuplicatePhotoGroup> DuplicateGroups);
+        IReadOnlyList<DuplicatePhotoGroup> DuplicateGroups,
+        IReadOnlyList<FeedbackUndoRotationValue> Rotations);
+
+    private sealed record FeedbackUndoRotationValue(string PhotoId, bool HadValue, int Value);
 
     private sealed record FeedbackUndoCategoryValue(
         string PhotoId,

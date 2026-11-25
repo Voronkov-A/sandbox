@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Picshare.ViewModels"
+             x:Class="Picshare.Views.AiRotationDialogView"
+             x:DataType="vm:MainViewModel">
+  <Grid Background="#80000000" Focusable="True" KeyDown="Dialog_KeyDown">
+    <Border Background="White" BorderBrush="#D6D8D1" BorderThickness="1"
+            CornerRadius="6" Padding="18" Margin="20" MaxWidth="520"
+            HorizontalAlignment="Stretch" VerticalAlignment="Center">
+      <Grid RowDefinitions="Auto,*,Auto" MaxHeight="500">
+        <TextBlock Text="Rotate with AI" FontSize="18" FontWeight="SemiBold"/>
+        <ScrollViewer Grid.Row="1" Margin="0,12">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Set the selected photos to an upright orientation."
+                       TextWrapping="Wrap"/>
+            <TextBlock Text="Additional instructions (optional)" FontWeight="SemiBold"/>
+            <TextBox x:Name="PromptTextBox" Text="{Binding AiRotationPrompt, Mode=TwoWay}"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="100" MaxHeight="220"
+                     Watermark="For example: orient the pictures so the labels can be read."/>
+            <TextBlock Text="Selected photos will be sent to the configured AI service."
+                       TextWrapping="Wrap" Foreground="#6C756F"/>
+          </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Cancel" Command="{Binding CancelAiRotationDialogCommand}" Padding="12,8"/>
+          <Button Content="OK" Command="{Binding RotateWithAiCommand}" Padding="12,8"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

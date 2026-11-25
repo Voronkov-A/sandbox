@@ -26,6 +26,7 @@ public sealed class ReviewerFeedbackDatabase
 
     public HashSet<string> FrozenPhotoIds { get; set; } = new(StringComparer.Ordinal);
 
+    // Missing entry: unknown orientation. Present entry (including 0): deliberately set.
     public Dictionary<string, int> PhotoRotations { get; set; } = new(StringComparer.Ordinal);
 
     public string BookmarkPhotoId { get; set; } = "";

@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Picshare.Models;
+using Picshare.Services;
 
 namespace Picshare.ViewModels;
 
@@ -57,7 +58,7 @@ public sealed partial class AlbumPhotoSourceViewModel : ObservableObject
         try
         {
             await using var stream = await Source.OpenReadAsync();
-            var thumbnail = Bitmap.DecodeToWidth(stream, ThumbnailWidth);
+            var thumbnail = await Task.Run(() => PhotoImageDecoder.DecodeForDisplay(stream, ThumbnailWidth, int.MaxValue, CancellationToken.None));
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {

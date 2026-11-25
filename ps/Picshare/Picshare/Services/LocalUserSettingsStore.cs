@@ -79,6 +79,8 @@ public sealed class LocalUserSettings
 
     public bool? RotationButtons { get; set; }
 
+    public bool? StretchThumbnailToFit { get; set; }
+
     public bool? PreloadImagesWhileScrolling { get; set; }
 
     public string DiagnosticLogLevel { get; set; } = "Debug";

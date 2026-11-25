@@ -3,9 +3,11 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:Picshare.ViewModels"
+             xmlns:views="clr-namespace:Picshare.Views"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="700"
              x:Class="Picshare.Views.CreateAlbumView"
-             x:DataType="vm:MainViewModel">
+             x:DataType="vm:MainViewModel"
+             views:PhotoThumbnailImage.StretchThumbnailToFit="{Binding StretchThumbnailToFit}">
   <UserControl.Resources>
     <DataTemplate x:Key="AlbumPhotoSourceRowTemplate" x:DataType="vm:AlbumPhotoSourceRowViewModel">
       <ItemsControl ItemsSource="{Binding Photos}">
@@ -27,8 +29,7 @@
                     Loaded="AlbumPhotoSource_Loaded"
                     ToolTip.Tip="{Binding FileName}">
               <Grid RowDefinitions="*,22">
-                <Image Source="{Binding Thumbnail}"
-                       Stretch="UniformToFill"/>
+                <views:PhotoThumbnailImage Source="{Binding Thumbnail}"/>
                 <Button HorizontalAlignment="Right"
                         VerticalAlignment="Top"
                         MinWidth="26"

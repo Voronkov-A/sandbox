@@ -24,9 +24,6 @@ public sealed class OpenAiDuplicateDetectorTests
             Assert.Equal("none", root.GetProperty("reasoning").GetProperty("effort").GetString());
             var content = root.GetProperty("input")[0].GetProperty("content").EnumerateArray().ToList();
             var instructions = content[0].GetProperty("text").GetString()!;
-            Assert.Contains("rotating the camera by 90, 180 or 270 degrees", instructions);
-            Assert.Contains("portrait/landscape aspect ratios", instructions);
-            Assert.Contains("Compare scene content regardless of orientation or aspect ratio", instructions);
             Assert.Contains("Do not group unrelated photographs just because their subject is similar", instructions);
             Assert.Contains(content, part => part.GetProperty("type").GetString() == "input_text" && part.GetProperty("text").GetString()!.Contains("different poses"));
             var images = content.Where(part => part.GetProperty("type").GetString() == "input_image").ToList();

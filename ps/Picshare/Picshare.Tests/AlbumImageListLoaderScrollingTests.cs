@@ -62,7 +62,7 @@ public sealed partial class AlbumImageListLoaderWarmupTests
         var releases = 0;
         var bitmap = (Bitmap)RuntimeHelpers.GetUninitializedObject(typeof(Bitmap));
         using var lease = (AlbumImageBitmapLease)Activator.CreateInstance(typeof(AlbumImageBitmapLease),
-            BindingFlags.Instance | BindingFlags.NonPublic, null, [bitmap, (Action)(() => releases++)], null)!;
+            BindingFlags.Instance | BindingFlags.NonPublic, null, [bitmap, (Action)(() => releases++), 1], null)!;
         var method = typeof(AlbumImageListLoader).GetMethod("SetLoadedImageIfStillVisibleAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var previousContext = SynchronizationContext.Current;
         Task<bool> assignment;

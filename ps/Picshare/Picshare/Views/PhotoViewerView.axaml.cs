@@ -133,6 +133,7 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
             CancelPhotoViewerSwipe();
         if (e.PropertyName is nameof(MainViewModel.PhotoViewerImage)
             or nameof(MainViewModel.PhotoViewerRotationDegrees)
+            or nameof(MainViewModel.PhotoViewerImageSwapsAxes)
             or nameof(MainViewModel.ZoomPower)
             or nameof(MainViewModel.PhotoViewerAspectRatioMode))
         {
@@ -705,7 +706,7 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
         var viewportHeight = Math.Max(1, PhotoViewerScrollViewer.Bounds.Height > 1 ? PhotoViewerScrollViewer.Bounds.Height : Bounds.Height);
         var pixelWidth = Math.Max(1, image.PixelSize.Width);
         var pixelHeight = Math.Max(1, image.PixelSize.Height);
-        var isQuarterTurn = viewModel.PhotoViewerRotationDegrees is 90 or 270;
+        var isQuarterTurn = viewModel.PhotoViewerImageSwapsAxes;
         var effectiveWidth = isQuarterTurn ? pixelHeight : pixelWidth;
         var effectiveHeight = isQuarterTurn ? pixelWidth : pixelHeight;
         var fitScale = Math.Min(viewportWidth / effectiveWidth, viewportHeight / effectiveHeight);
@@ -768,9 +769,9 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
         var viewport = GetPhotoViewerViewportSize();
         var imageWidth = Math.Max(1, _photoViewerBaseWidth * _photoViewerZoom);
         var imageHeight = Math.Max(1, _photoViewerBaseHeight * _photoViewerZoom);
-        if (UsesMobileGestures)
+        if (UsesMobileGestures || DataContext is MainViewModel { PhotoViewerImageSwapsAxes: true })
             return ClampMobileImageOrigin(origin, viewport, imageWidth, imageHeight,
-                DataContext is MainViewModel { PhotoViewerRotationDegrees: 90 or 270 });
+                DataContext is MainViewModel { PhotoViewerImageSwapsAxes: true });
         return new Point(
             ClampPhotoViewerAxisOrigin(origin.X, viewport.Width, imageWidth),
             ClampPhotoViewerAxisOrigin(origin.Y, viewport.Height, imageHeight));

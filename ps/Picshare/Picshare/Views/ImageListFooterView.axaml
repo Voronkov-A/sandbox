@@ -229,6 +229,12 @@
               <MenuItem Header="Mark as duplicates"
                         Command="{Binding MarkSelectedPhotosAsDuplicatesCommand}"
                         IsEnabled="{Binding CanMarkSelectedPhotosAsDuplicates}"/>
+              <MenuItem Header="Find duplicates with AI..."
+                        Command="{Binding OpenAiDuplicateDialogCommand}"
+                        IsEnabled="{Binding CanFindAiDuplicates}"/>
+              <MenuItem Header="Rotate with AI..."
+                        Command="{Binding OpenAiRotationDialogCommand}"
+                        IsEnabled="{Binding CanRotateWithAi}"/>
               <MenuItem Command="{Binding UndoFeedbackActionCommand}"
                         IsEnabled="{Binding CanUndoFeedbackAction}">
                 <MenuItem.Header>

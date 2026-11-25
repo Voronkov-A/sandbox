@@ -15,6 +15,7 @@
     "showPhotoViewerPreviousNextButtons": true,
     "categoryButtons": true,
     "rotationButtons": true,
+    "stretchThumbnailToFit": false,
     "preloadImagesWhileScrolling": false
   }
 }
