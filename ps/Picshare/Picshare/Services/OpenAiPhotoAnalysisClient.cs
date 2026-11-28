@@ -10,7 +10,7 @@ internal static class OpenAiPhotoAnalysisClient
 {
     public static async Task<JsonDocument> AnalyzeAsync(HttpClient httpClient, string apiKey, string model,
         IReadOnlyList<AiPhoto> photos, string instructions, string additionalPrompt, object schema, string schemaName,
-        string task, AiDuplicateDiagnostics? diagnostics, CancellationToken cancellationToken)
+        string task, AiDuplicateDiagnostics? diagnostics, CancellationToken cancellationToken, int? maxOutputTokens = null)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException("Configure ai.apiKey in picshare.settings.json before using AI photo actions.");
@@ -24,7 +24,7 @@ internal static class OpenAiPhotoAnalysisClient
         }
         var payload = new
         {
-            model, store = false, reasoning = new { effort = "none" }, max_output_tokens = Math.Max(512, photos.Count * 12),
+            model, store = false, reasoning = new { effort = "none" }, max_output_tokens = maxOutputTokens ?? Math.Max(512, photos.Count * 12),
             input = new[] { new { role = "user", content } },
             text = new { format = new { type = "json_schema", name = schemaName, strict = true, schema } }
         };

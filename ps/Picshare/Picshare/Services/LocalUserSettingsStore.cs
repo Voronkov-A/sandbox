@@ -85,6 +85,12 @@ public sealed class LocalUserSettings
 
     public string DiagnosticLogLevel { get; set; } = "Debug";
 
+    public int? AiDuplicateResolutionBatchSize { get; set; }
+
+    public List<string> AiDuplicateResolutionDisabledCriteria { get; set; } = [];
+
+    public List<AiPhotoSelectionCriterion> AiDuplicateResolutionCustomCriteria { get; set; } = [];
+
     public string? SwipeLeftAction { get; set; }
     public string? SwipeRightAction { get; set; }
     public string? SwipeTopAction { get; set; }

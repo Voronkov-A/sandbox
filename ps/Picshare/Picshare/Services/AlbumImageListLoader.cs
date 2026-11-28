@@ -35,6 +35,7 @@ public sealed class AlbumImageListLoader : IDisposable
     private HashSet<AlbumPhotoViewModel> _fullImageWarmupPriority1Photos = new();
     private HashSet<AlbumPhotoViewModel> _activeFullImageDuplicateContextPhotos = new();
     private HashSet<AlbumPhotoViewModel> _attemptedFullImageWarmupPhotos = new();
+    private readonly HashSet<AlbumPhotoViewModel> _attemptedViewerBitmapWarmups = new();
     private CancellationTokenSource? _lifetime;
     private readonly List<Task> _workerTasks = new();
     private Task _stoppedWorkerTasks = Task.CompletedTask;
@@ -77,6 +78,7 @@ public sealed class AlbumImageListLoader : IDisposable
             _skippedWarmupKeys = new HashSet<AlbumImageWarmupKey>();
             _failedVisibleKeys = new HashSet<AlbumImageWarmupKey>();
             _activeImageWorks = new Dictionary<int, ActiveImageWork>();
+            _attemptedViewerBitmapWarmups.Clear();
         }
 
         StartWorkers(generation);
@@ -211,6 +213,17 @@ public sealed class AlbumImageListLoader : IDisposable
         {
             AddPriorityPhoto(photo);
         }
+    }
+
+    public void InvalidatePhotoViewerBitmaps(int maximumParallelism)
+    {
+        RestartPreservingState(maximumParallelism);
+        lock (_sync)
+        {
+            _attemptedFullImageWarmupPhotos.Clear();
+            RebuildFullImageWarmupNoLock();
+        }
+        SignalWorkers();
     }
 
     public void SetListLoadingPaused(bool paused)
@@ -377,6 +390,7 @@ public sealed class AlbumImageListLoader : IDisposable
             _failedVisibleKeys = new HashSet<AlbumImageWarmupKey>();
             _activeImageWorks = new Dictionary<int, ActiveImageWork>();
             ClearFullImageWarmupNoLock();
+            _attemptedViewerBitmapWarmups.Clear();
         }
     }
 
@@ -889,8 +903,7 @@ public sealed class AlbumImageListLoader : IDisposable
             {
                 _fullImageWarmupQueue.Remove(candidate);
                 if (_attemptedFullImageWarmupPhotos.Contains(candidate) ||
-                    candidate.OriginalImageStatus != AlbumImageItemStatus.Unloaded ||
-                    !candidate.TryBeginOriginalImageLoad(out workToken))
+                    !TryBeginOriginalWarmupNoLock(candidate, out workToken, viewerPriority: true))
                 {
                     continue;
                 }
@@ -928,8 +941,7 @@ public sealed class AlbumImageListLoader : IDisposable
             foreach (var candidate in GetFullImageDuplicateWarmupCandidatesNoLock(priority1Photos, priority2Photos))
             {
                 if (_attemptedFullImageWarmupPhotos.Contains(candidate) ||
-                    candidate.OriginalImageStatus != AlbumImageItemStatus.Unloaded ||
-                    !candidate.TryBeginOriginalImageLoad(out workToken))
+                    !TryBeginOriginalWarmupNoLock(candidate, out workToken, viewerPriority: true))
                 {
                     continue;
                 }
@@ -1507,10 +1519,9 @@ public sealed class AlbumImageListLoader : IDisposable
         }
 
         if (work == AlbumImageWork.OriginalImage &&
-            candidate.OriginalImageStatus == AlbumImageItemStatus.Unloaded &&
             IsCurrentGeneration(generation) &&
             !IsWarmupSkipped(candidate, work) &&
-            candidate.TryBeginOriginalImageLoad(out workToken))
+            TryBeginOriginalWarmupNoLock(candidate, out workToken))
         {
             if (!IsCurrentGeneration(generation))
             {
@@ -1522,6 +1533,21 @@ public sealed class AlbumImageListLoader : IDisposable
             return true;
         }
 
+        return false;
+    }
+
+    private bool TryBeginOriginalWarmupNoLock(AlbumPhotoViewModel photo, out int workToken, bool viewerPriority = false)
+    {
+        // Detailed-thumbnail work may already have cached the original bytes. It must
+        // not prevent the new viewport's decoded bitmap from being warmed as well.
+        var needsBitmap = _imageCache.PhotoViewerViewport.Width > 0 && _imageCache.Limits.OriginalImageBitmapMemoryBytes > 0 &&
+            (viewerPriority || !_attemptedViewerBitmapWarmups.Contains(photo));
+        if (photo.TryBeginOriginalImageLoad(out workToken) ||
+            (needsBitmap && photo.TryBeginOriginalBitmapReload(out workToken)))
+        {
+            _attemptedViewerBitmapWarmups.Add(photo);
+            return true;
+        }
         return false;
     }
 
@@ -1877,12 +1903,14 @@ public sealed class AlbumImageListLoader : IDisposable
         MarkActiveWork(photo, AlbumImageWork.OriginalImage, isVisible: false);
         try
         {
-            var originalLoaded = await _imageCache.WarmOriginalAsync(
+            var originalLoaded = await _imageCache.WarmPhotoViewerBitmapAsync(
                 photo.AlbumId,
                 $"{photo.PhotoId}-full{photo.FileExtension}",
                 photo.DownloadUrl,
                 _httpClient,
                 AlbumImageCacheReadMode.Lazy,
+                cachePriority: 0,
+                photo.RotationDegrees,
                 cancellationToken);
             if (IsCurrentGeneration(generation))
             {
@@ -1924,18 +1952,22 @@ public sealed class AlbumImageListLoader : IDisposable
         MarkActiveWork(photo, AlbumImageWork.OriginalImage, isVisible: false);
         try
         {
-            var originalLoaded = await _imageCache.WarmOriginalAsync(
+            var originalLoaded = await _imageCache.WarmPhotoViewerBitmapAsync(
                 photo.AlbumId,
                 GetOriginalCacheFileName(photo),
                 photo.DownloadUrl,
                 _httpClient,
                 AlbumImageCacheReadMode.Eager,
                 cachePriority: 1,
+                photo.RotationDegrees,
                 cancellationToken);
             lock (_sync)
             {
-                _attemptedFullImageWarmupPhotos.Add(photo);
-                _fullImageWarmupQueue.Remove(photo);
+                if (IsCurrentGeneration(generation))
+                {
+                    _attemptedFullImageWarmupPhotos.Add(photo);
+                    _fullImageWarmupQueue.Remove(photo);
+                }
             }
 
             photo.CompleteOriginalImageLoad(originalLoaded, workToken);
@@ -1953,8 +1985,11 @@ public sealed class AlbumImageListLoader : IDisposable
 
             lock (_sync)
             {
-                _attemptedFullImageWarmupPhotos.Add(photo);
-                _fullImageWarmupQueue.Remove(photo);
+                if (IsCurrentGeneration(generation))
+                {
+                    _attemptedFullImageWarmupPhotos.Add(photo);
+                    _fullImageWarmupQueue.Remove(photo);
+                }
             }
 
             photo.CompleteOriginalImageLoad(loaded: false, workToken);

@@ -33,7 +33,7 @@ public partial class MainViewModel
     [ObservableProperty] private int _aiPhotoProgressValue;
     [ObservableProperty] private int _aiPhotoProgressMaximum = 1;
 
-    private bool CanRunAiPhotoAction => !IsBusy && !IsAiPhotoProgressVisible;
+    private bool CanRunAiPhotoAction => !IsBusy && !IsAiPhotoProgressVisible && !IsAiResolutionCriterionGenerating;
     public bool CanFindAiDuplicates => CanModifyFeedback && CanRunAiPhotoAction && GetAiDuplicateCandidates().Count >= 2;
     public bool CanRotateWithAi => CanRunAiPhotoAction && Photos?.Any(photo => photo.IsSelectedForBulk) == true;
 
@@ -74,10 +74,15 @@ public partial class MainViewModel
     {
         OnPropertyChanged(nameof(CanFindAiDuplicates));
         OnPropertyChanged(nameof(CanRotateWithAi));
+        OnPropertyChanged(nameof(CanResolveAiDuplicates));
+        OnPropertyChanged(nameof(CanStartAiDuplicateResolution));
         OpenAiDuplicateDialogCommand.NotifyCanExecuteChanged();
         OpenAiRotationDialogCommand.NotifyCanExecuteChanged();
         FindAiDuplicatesCommand.NotifyCanExecuteChanged();
         RotateWithAiCommand.NotifyCanExecuteChanged();
+        OpenAiDuplicateResolutionDialogCommand.NotifyCanExecuteChanged();
+        ResolveAiDuplicatesCommand.NotifyCanExecuteChanged();
+        GenerateAiResolutionCriterionCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnCanModifyFeedbackChanged(bool value) => NotifyAiDuplicateAvailability();
@@ -253,11 +258,13 @@ public partial class MainViewModel
 
     private void ClearAiPhotoOperationState()
     {
+        CancelAiCriterionGeneration();
         _aiPhotoCancellation?.Cancel();
         _aiPhotoCancellation = null;
         IsAiDuplicateDialogVisible = false;
         IsAiRotationDialogVisible = false;
         IsAiPhotoProgressVisible = false;
+        IsAiDuplicateResolutionDialogVisible = false;
         _aiPhotoLongRunningOperationId = null;
     }
 

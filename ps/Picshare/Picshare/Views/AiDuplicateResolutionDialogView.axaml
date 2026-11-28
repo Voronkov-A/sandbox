@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Picshare.ViewModels"
+             x:Class="Picshare.Views.AiDuplicateResolutionDialogView"
+             x:DataType="vm:MainViewModel">
+  <Grid Background="#80000000" Focusable="True" KeyDown="Dialog_KeyDown">
+    <Border Background="White" BorderBrush="#D6D8D1" BorderThickness="1"
+            CornerRadius="6" Padding="18" Margin="20" MaxWidth="640"
+            HorizontalAlignment="Stretch" VerticalAlignment="Center">
+      <Grid RowDefinitions="Auto,*,Auto" MaxHeight="680">
+        <TextBlock Text="Resolve duplicates with AI" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="12">
+            <TextBlock Text="Choose the best photo in each selected duplicate group. Single photos and groups with a best photo already marked are skipped."
+                       TextWrapping="Wrap"/>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <TextBlock Text="Pictures per batch" VerticalAlignment="Center"/>
+              <NumericUpDown x:Name="BatchSizeInput" Grid.Column="1"
+                             Value="{Binding AiDuplicateResolutionBatchSize, Mode=TwoWay}"
+                             Minimum="2" Maximum="100" Increment="1" FormatString="0"
+                             Width="110" HorizontalAlignment="Left"/>
+            </Grid>
+            <TextBlock Text="Compare using" FontWeight="SemiBold"/>
+            <ItemsControl x:Name="CriteriaItems" ItemsSource="{Binding AiDuplicateResolutionCriteria}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AiPhotoSelectionCriterionViewModel">
+                  <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6" ColumnSpacing="8">
+                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                              HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="#6C756F"/>
+                      </StackPanel>
+                    </CheckBox>
+                    <Button Grid.Column="1" Content="Remove" Command="{Binding RemoveCommand}"
+                            IsVisible="{Binding IsCustom}" VerticalAlignment="Top" Padding="8,4"
+                            AutomationProperties.Name="Remove custom checklist item"/>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="Add a custom criterion with AI" FontWeight="SemiBold"/>
+            <TextBox x:Name="CriterionPromptTextBox" Text="{Binding AiResolutionCriterionPrompt, Mode=TwoWay}"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="65" MaxHeight="130"
+                     IsEnabled="{Binding !IsAiResolutionCriterionGenerating}"
+                     Watermark="Describe what AI should turn into a checklist item, for example: how well the reflections complement the scene."/>
+            <WrapPanel Orientation="Horizontal">
+              <Button x:Name="GenerateCriterionButton" Content="Generate item" Command="{Binding GenerateAiResolutionCriterionCommand}" Padding="10,6" Margin="0,0,8,6"/>
+              <Button Content="Cancel generation" Command="{Binding CancelAiCriterionGenerationCommand}"
+                      IsVisible="{Binding IsAiResolutionCriterionGenerating}" Padding="10,6" Margin="0,0,0,6"/>
+            </WrapPanel>
+            <TextBlock Text="Generating checklist item..." IsVisible="{Binding IsAiResolutionCriterionGenerating}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding AiResolutionCriterionError}" IsVisible="{Binding HasAiResolutionCriterionError}"
+                       Foreground="#B42318" TextWrapping="Wrap"/>
+            <TextBlock Text="Additional instructions (optional)" FontWeight="SemiBold"/>
+            <TextBox x:Name="PromptTextBox" Text="{Binding AiDuplicateResolutionPrompt, Mode=TwoWay}"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="180"
+                     Watermark="For example: preserve the atmosphere and prefer the frame with clearer waves."/>
+            <TextBlock Text="Photos from unresolved selected groups will be sent to the configured AI service. Completed groups are saved as the process runs."
+                       TextWrapping="Wrap" Foreground="#6C756F"/>
+          </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Cancel" Command="{Binding CancelAiDuplicateResolutionDialogCommand}" Padding="12,8"/>
+          <Button Content="OK" Command="{Binding ResolveAiDuplicatesCommand}" Padding="12,8"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

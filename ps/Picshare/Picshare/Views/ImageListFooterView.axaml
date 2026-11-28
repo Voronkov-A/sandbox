@@ -235,6 +235,9 @@
               <MenuItem Header="Rotate with AI..."
                         Command="{Binding OpenAiRotationDialogCommand}"
                         IsEnabled="{Binding CanRotateWithAi}"/>
+              <MenuItem Header="Resolve duplicates with AI..."
+                        Command="{Binding OpenAiDuplicateResolutionDialogCommand}"
+                        IsEnabled="{Binding CanResolveAiDuplicates}"/>
               <MenuItem Command="{Binding UndoFeedbackActionCommand}"
                         IsEnabled="{Binding CanUndoFeedbackAction}">
                 <MenuItem.Header>

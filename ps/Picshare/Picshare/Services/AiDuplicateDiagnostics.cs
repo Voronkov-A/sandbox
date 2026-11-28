@@ -63,6 +63,18 @@ public sealed class AiDuplicateDiagnostics(DiagnosticLogService logs, string are
     public void OrientationFinished(string outcome, int completedImages, int skippedKnownImages) => Write(
         $"Orientation finished; outcome={outcome}; completedImages={completedImages}; skippedKnownImages={skippedKnownImages}; requests={_requests}; usageReports={_usageReports}; usageComplete={_requests == _usageReports}; knownInputTokens={_knownTokens[0]}; knownOutputTokens={_knownTokens[1]}; knownTotalTokens={_knownTokens[2]}; knownCachedInputTokens={_knownTokens[3]}; knownCacheWriteInputTokens={_knownTokens[4]}; knownReasoningTokens={_knownTokens[5]}");
 
+    public void ResolutionStarted(int selectedGroups, int pendingGroups, AiDuplicateOptions options, int criteria) => Write(
+        $"Resolution started; selectedGroups={selectedGroups}; pendingGroups={pendingGroups}; skippedGroups={selectedGroups - pendingGroups}; batchSize={options.BatchSize}; maxImageDimension={options.MaxImageDimension}; enabledCriteria={criteria}");
+
+    public void ResolutionBatchCompleted(int group, int batch, int inputImages) => Write(
+        $"Resolution batch completed; group={group}; batch={batch}; inputImages={inputImages}");
+
+    public void ResolutionGroupCompleted(int completedGroups, int totalGroups) => Write(
+        $"Resolution group saved; completedGroups={completedGroups}; totalGroups={totalGroups}");
+
+    public void ResolutionFinished(string outcome, int resolvedGroups) => Write(
+        $"Resolution finished; outcome={outcome}; resolvedGroups={resolvedGroups}; requests={_requests}; usageReports={_usageReports}; usageComplete={_requests == _usageReports}; knownInputTokens={_knownTokens[0]}; knownOutputTokens={_knownTokens[1]}; knownTotalTokens={_knownTokens[2]}; knownCachedInputTokens={_knownTokens[3]}; knownCacheWriteInputTokens={_knownTokens[4]}; knownReasoningTokens={_knownTokens[5]}");
+
     private void Write(string message) => logs.Write("Debug", area, $"operation={_operationId}; {message}");
     private static string Number(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
 }

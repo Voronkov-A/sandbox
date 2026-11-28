@@ -41,6 +41,7 @@ public partial class MainView : UserControl
     public MainView()
     {
         InitializeComponent();
+        InitializePhotoViewerSizing();
         AddHandler(
             InputElement.KeyDownEvent,
             SettingsBack_KeyDown,
@@ -116,6 +117,7 @@ public partial class MainView : UserControl
         QueueVisibleAlbumPhotoPriorityUpdate();
 
         base.OnDataContextChanged(e);
+        UpdatePhotoViewerViewportSize();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

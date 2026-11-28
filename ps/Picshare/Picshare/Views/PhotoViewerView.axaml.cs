@@ -137,7 +137,8 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
             or nameof(MainViewModel.ZoomPower)
             or nameof(MainViewModel.PhotoViewerAspectRatioMode))
         {
-            _ = Dispatcher.UIThread.InvokeAsync(ResetPhotoViewerZoom, DispatcherPriority.Render);
+            if (DataContext is not MainViewModel { IsPhotoViewerResolutionChange: true })
+                _ = Dispatcher.UIThread.InvokeAsync(ResetPhotoViewerZoom, DispatcherPriority.Render);
         }
         else if (e.PropertyName is nameof(MainViewModel.IsPhotoViewerDuplicateStripVisible))
         {
@@ -704,8 +705,8 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
         _photoViewerZoom = MinimumPhotoViewerZoom;
         var viewportWidth = Math.Max(1, PhotoViewerScrollViewer.Bounds.Width > 1 ? PhotoViewerScrollViewer.Bounds.Width : Bounds.Width);
         var viewportHeight = Math.Max(1, PhotoViewerScrollViewer.Bounds.Height > 1 ? PhotoViewerScrollViewer.Bounds.Height : Bounds.Height);
-        var pixelWidth = Math.Max(1, image.PixelSize.Width);
-        var pixelHeight = Math.Max(1, image.PixelSize.Height);
+        var pixelWidth = Math.Max(1, viewModel.PhotoViewerOriginalPixelSize.Width);
+        var pixelHeight = Math.Max(1, viewModel.PhotoViewerOriginalPixelSize.Height);
         var isQuarterTurn = viewModel.PhotoViewerImageSwapsAxes;
         var effectiveWidth = isQuarterTurn ? pixelHeight : pixelWidth;
         var effectiveHeight = isQuarterTurn ? pixelWidth : pixelHeight;
@@ -755,6 +756,8 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
         _photoViewerImageOrigin = ClampPhotoViewerImageOrigin(_photoViewerImageOrigin);
         Canvas.SetLeft(PhotoViewerImageControl, _photoViewerImageOrigin.X);
         Canvas.SetTop(PhotoViewerImageControl, _photoViewerImageOrigin.Y);
+        if (DataContext is MainViewModel viewModel)
+            viewModel.SetPhotoViewerZoomed(_photoViewerZoom > MinimumPhotoViewerZoom);
     }
 
     private void SetPhotoViewerImageOrigin(Point origin)
@@ -904,7 +907,8 @@ public partial class PhotoViewerView : UserControl, ILazyActivated
         var configuredZoomPower = DataContext is MainViewModel viewModel
             ? Math.Clamp(viewModel.ZoomPower, 2, 10000)
             : LocalUserSettings.DefaultZoomPower;
-        var imageLimit = Math.Max(1, Math.Max(image.PixelSize.Width, image.PixelSize.Height));
+        var originalSize = DataContext is MainViewModel model ? model.PhotoViewerOriginalPixelSize : image.PixelSize;
+        var imageLimit = Math.Max(1, Math.Max(originalSize.Width, originalSize.Height));
         return Math.Max(MinimumPhotoViewerZoom, Math.Min(configuredZoomPower, imageLimit));
     }
 }

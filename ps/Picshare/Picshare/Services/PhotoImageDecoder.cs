@@ -8,6 +8,71 @@ namespace Picshare.Services;
 /// <summary>Reads orientation for unchanged original pixels and normalizes small derived images.</summary>
 public static class PhotoImageDecoder
 {
+    /// <summary>Decodes directly into the final Avalonia pixel buffer at a native codec size.</summary>
+    public static (Bitmap Bitmap, int ExifOrientation, PixelSize OriginalPixelSize) DecodeViewer(
+        Stream source, PixelSize viewport, int rotationDegrees, bool stretchToFit, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var input = new SKManagedStream(source, disposeManagedStream: false);
+        using var codec = SKCodec.Create(input) ?? throw new InvalidOperationException("The photo could not be decoded.");
+        return DecodeViewer(codec, viewport, rotationDegrees, stretchToFit, cancellationToken);
+    }
+
+    internal static PixelSize GetViewerDecodeSize(SKCodec codec, PixelSize viewport, int rotationDegrees, bool stretchToFit)
+    {
+        var original = new PixelSize(codec.Info.Width, codec.Info.Height);
+        var swapsAxes = PhotoDisplayTransform.SwapsAxes((int)codec.EncodedOrigin, rotationDegrees);
+        var width = swapsAxes ? original.Height : original.Width;
+        var height = swapsAxes ? original.Width : original.Height;
+        var scale = viewport.Width > 0 && viewport.Height > 0
+            ? Math.Min(1d, stretchToFit
+                ? Math.Max((double)viewport.Width / width, (double)viewport.Height / height)
+                : Math.Min((double)viewport.Width / width, (double)viewport.Height / height))
+            : 1d;
+        var dimensions = codec.GetScaledDimensions((float)scale);
+        // GetScaledDimensions chooses the nearest scale. Select the next native size if
+        // that would undersample the fitted image. JPEG offers eighth-size increments.
+        if (dimensions.Width < original.Width * scale || dimensions.Height < original.Height * scale)
+        {
+            dimensions = codec.GetScaledDimensions(1);
+            for (var eighth = 1; eighth <= 8; eighth++)
+            {
+                var candidate = codec.GetScaledDimensions(eighth / 8f);
+                if (candidate.Width >= original.Width * scale && candidate.Height >= original.Height * scale)
+                {
+                    dimensions = candidate;
+                    break;
+                }
+            }
+        }
+        return new PixelSize(dimensions.Width, dimensions.Height);
+    }
+
+    internal static (Bitmap Bitmap, int ExifOrientation, PixelSize OriginalPixelSize) DecodeViewer(
+        SKCodec codec, PixelSize viewport, int rotationDegrees, bool stretchToFit, CancellationToken cancellationToken)
+    {
+        var dimensions = GetViewerDecodeSize(codec, viewport, rotationDegrees, stretchToFit);
+        cancellationToken.ThrowIfCancellationRequested();
+        var bitmap = new WriteableBitmap(new PixelSize(dimensions.Width, dimensions.Height), new Vector(96, 96),
+            PixelFormat.Bgra8888, AlphaFormat.Premul);
+        try
+        {
+            using (var pixels = bitmap.Lock())
+            {
+                var info = new SKImageInfo(dimensions.Width, dimensions.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                if (codec.GetPixels(info, pixels.Address, pixels.RowBytes, SKCodecOptions.Default) != SKCodecResult.Success)
+                    throw new InvalidOperationException("The photo could not be decoded.");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return (bitmap, (int)codec.EncodedOrigin, new PixelSize(codec.Info.Width, codec.Info.Height));
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Reads only orientation metadata ourselves; Avalonia decodes the original pixels without an intermediate raster.</summary>
     public static (Bitmap Bitmap, int ExifOrientation) DecodeOriginal(Stream source, CancellationToken cancellationToken)
     {

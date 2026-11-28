@@ -678,7 +678,7 @@ public partial class MainViewModel : ViewModelBase
         IsAlbumOpenProgressVisible || IsAlbumDownloadProgressVisible || IsAlbumCreationProgressVisible || IsAiPhotoProgressVisible;
 
     public bool IsAlbumModalDialogsVisible =>
-        IsAiDuplicateDialogVisible || IsAiRotationDialogVisible ||
+        IsAiDuplicateDialogVisible || IsAiRotationDialogVisible || IsAiDuplicateResolutionDialogVisible ||
         IsGoogleAuthorizationRequired ||
         IsAlbumDownloadDialogVisible ||
         IsAlbumProgressDialogsVisible ||
@@ -972,6 +972,7 @@ public partial class MainViewModel : ViewModelBase
         try
         {
             AnonymousReviewerName = localSettings.AnonymousReviewerName;
+            LoadAiResolutionPreferences(localSettings, _settingsProvider.Ai.BatchSize ?? 50);
             DiagnosticLogLevel = DiagnosticLogLevels.Normalize(localSettings.DiagnosticLogLevel);
             DiagnosticLogging.SetLevel(DiagnosticLogLevel);
             MaximumParallelism = NormalizeMaximumParallelism(localSettings.MaximumParallelism);
@@ -1982,6 +1983,10 @@ public partial class MainViewModel : ViewModelBase
 
     private void CancelPhotoViewerLoad()
     {
+        CancelPhotoViewerResolutionLoad();
+        _photoViewerFitImageLease?.Dispose();
+        _photoViewerFitImageLease = null;
+        _photoViewerZoomed = false;
         var cancellation = _photoViewerCancellation;
         _photoViewerCancellation = null;
         try
@@ -2055,13 +2060,14 @@ public partial class MainViewModel : ViewModelBase
         var cacheFileName = GetFullPhotoCacheFileName(photo);
         try
         {
-            return await _imageCache.LoadOriginalBitmapAsync(
+            return await _imageCache.LoadPhotoViewerBitmapAsync(
                 photo.AlbumId,
                 cacheFileName,
                 photo.DownloadUrl,
                 _imageHttpClient,
                 AlbumImageCacheReadMode.Lookup,
                 cachePriority: 2,
+                photo.RotationDegrees,
                 cancellation.Token);
         }
         catch (Exception ex) when (ex is FileNotFoundException or AlbumImageCacheEntryInvalidException)
@@ -2070,13 +2076,14 @@ public partial class MainViewModel : ViewModelBase
             await TryShowPhotoViewerDetailedThumbnailFallbackAsync(photo, cacheFileName, cancellation);
         }
 
-        return await _imageCache.LoadOriginalBitmapAsync(
+        return await _imageCache.LoadPhotoViewerBitmapAsync(
             photo.AlbumId,
             cacheFileName,
             photo.DownloadUrl,
             _imageHttpClient,
             AlbumImageCacheReadMode.Eager,
             cachePriority: 2,
+            photo.RotationDegrees,
             cancellation.Token);
     }
 
@@ -4911,11 +4918,14 @@ public partial class MainViewModel : ViewModelBase
 
         try
         {
-            var lease = await _imageCache.LoadOriginalBitmapAsync(
+            var lease = await _imageCache.LoadPhotoViewerBitmapAsync(
                 photo.AlbumId,
                 GetFullPhotoCacheFileName(photo),
                 photo.DownloadUrl,
                 _imageHttpClient,
+                AlbumImageCacheReadMode.Eager,
+                cachePriority: 0,
+                photo.RotationDegrees,
                 CancellationToken.None);
             if (version == Volatile.Read(ref _previousRecentPhotoIconImageLoadVersion) &&
                 IsPhotoViewerVisible &&
@@ -6372,7 +6382,7 @@ public partial class MainViewModel : ViewModelBase
             maximum,
             cancellationToken);
 
-        if ((kind is LongRunningOperationKind.AiRotation or LongRunningOperationKind.AiDuplicateDetection) && cancellationToken.IsCancellationRequested)
+        if ((kind is LongRunningOperationKind.AiRotation or LongRunningOperationKind.AiDuplicateDetection or LongRunningOperationKind.AiDuplicateResolution) && cancellationToken.IsCancellationRequested)
         {
             await scope.DisposeAsync();
             cancellationToken.ThrowIfCancellationRequested();
@@ -6396,6 +6406,7 @@ public partial class MainViewModel : ViewModelBase
                 break;
             case LongRunningOperationKind.AiDuplicateDetection:
             case LongRunningOperationKind.AiRotation:
+            case LongRunningOperationKind.AiDuplicateResolution:
                 _aiPhotoLongRunningOperationId = scope.OperationId;
                 break;
         }
@@ -6445,6 +6456,7 @@ public partial class MainViewModel : ViewModelBase
                 break;
             case LongRunningOperationKind.AiDuplicateDetection:
             case LongRunningOperationKind.AiRotation:
+            case LongRunningOperationKind.AiDuplicateResolution:
                 _aiPhotoLongRunningOperationId = null;
                 break;
         }
@@ -7290,6 +7302,9 @@ public partial class MainViewModel : ViewModelBase
             SwipeTopAction = SelectedSwipeTopAction.Id,
             SwipeBottomAction = SelectedSwipeBottomAction.Id,
             PreloadImagesWhileScrolling = PreloadImagesWhileScrolling,
+            AiDuplicateResolutionBatchSize = _aiDuplicateResolutionBatchSizePreference,
+            AiDuplicateResolutionDisabledCriteria = AiDuplicateResolutionCriteria.Where(item => !item.IsSelected).Select(item => item.Id).ToList(),
+            AiDuplicateResolutionCustomCriteria = GetCustomAiResolutionCriteria().ToList(),
             ZoomPower = NormalizeZoomPower(ZoomPower),
             PhotoViewerAspectRatioMode = NormalizePhotoViewerAspectRatioMode(PhotoViewerAspectRatioMode),
             AlbumFastThumbnailMemoryCacheSizeMb = GetCacheSizeMb(AlbumFastThumbnailMemoryCacheSizeMb, 256),
@@ -7527,6 +7542,11 @@ public partial class MainViewModel : ViewModelBase
 
         OnPropertyChanged(nameof(IsPhotoViewerOriginalAspectRatioMode));
         OnPropertyChanged(nameof(IsPhotoViewerStretchToFitAspectRatioMode));
+        if (_imageCache is { } cache)
+        {
+            var viewport = cache.PhotoViewerViewport;
+            if (viewport.Width > 0) SetPhotoViewerViewportSize(viewport.Width, viewport.Height);
+        }
         PersistLocalUserSettingsIfReady();
     }
 

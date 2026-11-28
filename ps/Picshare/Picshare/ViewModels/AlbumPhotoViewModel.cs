@@ -264,6 +264,11 @@ public partial class AlbumPhotoViewModel : ObservableObject
         return TrySetStatusAndLockItem(ImageLoadStatusField.OriginalImage, AlbumImageItemStatus.Unloaded, AlbumImageItemStatus.Loading, out workToken);
     }
 
+    public bool TryBeginOriginalBitmapReload(out int workToken)
+    {
+        return TrySetStatusAndLockItem(ImageLoadStatusField.OriginalImage, AlbumImageItemStatus.Loaded, AlbumImageItemStatus.Loading, out workToken);
+    }
+
     public bool TryBeginDetailedThumbnailLoad(out bool ownsOriginalLoad)
     {
         if (TryBeginDetailedThumbnailLoad(out ownsOriginalLoad, out var workToken))

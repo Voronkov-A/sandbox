@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-public sealed class ImageCacheService
+public sealed partial class ImageCacheService
 {
     private static readonly SemaphoreSlim DecodeGate = new(2);
     private static readonly Regex DetailedThumbnailName = new(@"-detailed-[0-9]+x[0-9]+(?:-exif)?\.jpg$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -49,7 +49,13 @@ public sealed class ImageCacheService
     {
         var hasMemoryRoom = GetMemoryCacheSize(albumId, kind) < Limits.GetMemoryBytes(kind);
         var hasDiskRoom = IsDiskCachingEnabled(kind) && GetDiskCacheSize(albumId, kind) < Limits.GetDiskBytes(kind);
-        return hasMemoryRoom || hasDiskRoom;
+        var hasViewerBitmapRoom = false;
+        if (kind == AlbumImageCacheKind.OriginalImage && PhotoViewerViewport.Width > 0)
+        {
+            lock (_memoryCacheSync)
+                hasViewerBitmapRoom = GetBitmapCacheSizeNoLock(albumId, kind) < Limits.GetBitmapMemoryBytes(kind);
+        }
+        return hasMemoryRoom || hasDiskRoom || hasViewerBitmapRoom;
     }
 
     public void SetOriginalImageCachePrioritySets(
@@ -1017,7 +1023,8 @@ public sealed class ImageCacheService
         string cacheFileName,
         AlbumImageCacheKind kind,
         AlbumImageCacheReadMode readMode,
-        out AlbumImageBitmapLease bitmap)
+        out AlbumImageBitmapLease bitmap,
+        int bitmapVariant = 0)
     {
         var limit = Limits.GetBitmapMemoryBytes(kind);
         if (limit <= 0)
@@ -1026,7 +1033,7 @@ public sealed class ImageCacheService
             return false;
         }
 
-        var key = new MemoryCacheKey(albumId, cacheFileName, kind);
+        var key = new MemoryCacheKey(albumId, cacheFileName, kind, bitmapVariant);
         lock (_memoryCacheSync)
         {
             if (_bitmapCache.TryGetValue(key, out var entry))
@@ -1147,7 +1154,9 @@ public sealed class ImageCacheService
         AlbumImageCacheReadMode readMode,
         int cachePriority,
         out AlbumImageBitmapLease lease,
-        int exifOrientation = 1)
+        int exifOrientation = 1,
+        PixelSize? originalPixelSize = null,
+        int bitmapVariant = 0)
     {
         var limit = Limits.GetBitmapMemoryBytes(kind);
         var estimatedBytes = EstimateBitmapBytes(bitmap);
@@ -1157,7 +1166,7 @@ public sealed class ImageCacheService
             return false;
         }
 
-        var key = new MemoryCacheKey(albumId, cacheFileName, kind);
+        var key = new MemoryCacheKey(albumId, cacheFileName, kind, bitmapVariant);
         lock (_memoryCacheSync)
         {
             _bitmapCache.TryGetValue(key, out var existingEntry);
@@ -1190,7 +1199,7 @@ public sealed class ImageCacheService
                 }
             }
 
-            var entry = new BitmapMemoryCacheEntry(bitmap, estimatedBytes, DateTime.UtcNow, exifOrientation);
+            var entry = new BitmapMemoryCacheEntry(bitmap, estimatedBytes, DateTime.UtcNow, exifOrientation, originalPixelSize);
             if (!entry.TryAcquire(out lease))
             {
                 lease = null!;
@@ -1336,6 +1345,7 @@ public sealed class ImageCacheService
             return 0;
         }
 
+        key = key with { BitmapVariant = 0 };
         if (_priority2OriginalImageKeys.Contains(key))
         {
             return 2;
@@ -2013,7 +2023,9 @@ public sealed class ImageCacheService
         lock (_memoryCacheSync)
         {
             RemoveMemoryCacheNoLock(key);
-            RemoveBitmapCacheNoLock(key);
+            foreach (var bitmapKey in _bitmapCache.Keys.Where(candidate => candidate.AlbumId == albumId &&
+                         candidate.CacheFileName == cacheFileName && candidate.Kind == kind).ToArray())
+                RemoveBitmapCacheNoLock(bitmapKey);
         }
 
         var cachePath = Path.Combine(
@@ -2355,7 +2367,7 @@ public sealed class ImageCacheService
         return CreateDisplayImageStream(stream, maxPixelWidth, maxPixelHeight, cancellationToken);
     }
 
-    private sealed record MemoryCacheKey(string AlbumId, string CacheFileName, AlbumImageCacheKind Kind);
+    private sealed record MemoryCacheKey(string AlbumId, string CacheFileName, AlbumImageCacheKind Kind, int BitmapVariant = 0);
 
     private sealed record DiskCacheFileInfo(FileInfo File, long Length, DateTime LastAccessTimeUtc);
 
@@ -2477,7 +2489,7 @@ public sealed class ImageCacheService
         }
     }
 
-    private sealed class BitmapMemoryCacheEntry(Bitmap bitmap, long estimatedBytes, DateTime lastAccessUtc, int exifOrientation)
+    private sealed class BitmapMemoryCacheEntry(Bitmap bitmap, long estimatedBytes, DateTime lastAccessUtc, int exifOrientation, PixelSize? originalPixelSize = null)
     {
         private readonly object _sync = new();
         private bool _removed;
@@ -2511,7 +2523,7 @@ public sealed class ImageCacheService
                 }
 
                 _referenceCount++;
-                lease = new AlbumImageBitmapLease(Bitmap, Release, exifOrientation);
+                lease = new AlbumImageBitmapLease(Bitmap, Release, exifOrientation, originalPixelSize);
                 return true;
             }
         }
@@ -2564,9 +2576,13 @@ public sealed class AlbumImageBitmapLease : IDisposable
     private bool _disposed;
 
     internal AlbumImageBitmapLease(Bitmap bitmap, Action release, int exifOrientation = 1)
+        : this(bitmap, release, exifOrientation, null) { }
+
+    internal AlbumImageBitmapLease(Bitmap bitmap, Action release, int exifOrientation, PixelSize? originalPixelSize)
     {
         Bitmap = bitmap;
         ExifOrientation = exifOrientation;
+        _originalPixelSize = originalPixelSize;
         _release = release;
     }
 
@@ -2574,9 +2590,13 @@ public sealed class AlbumImageBitmapLease : IDisposable
 
     public int ExifOrientation { get; }
 
-    internal static AlbumImageBitmapLease CreateEphemeral(Bitmap bitmap, int exifOrientation = 1)
+    private readonly PixelSize? _originalPixelSize;
+    public bool HasOriginalPixelSize => _originalPixelSize.HasValue;
+    public PixelSize OriginalPixelSize => _originalPixelSize ?? Bitmap.PixelSize;
+
+    internal static AlbumImageBitmapLease CreateEphemeral(Bitmap bitmap, int exifOrientation = 1, PixelSize? originalPixelSize = null)
     {
-        return new AlbumImageBitmapLease(bitmap, bitmap.Dispose, exifOrientation);
+        return new AlbumImageBitmapLease(bitmap, bitmap.Dispose, exifOrientation, originalPixelSize);
     }
 
     public void Dispose()
