@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="using:Albuminator.Controls" x:Class="Albuminator.Views.PhotoViewer"
+             Focusable="True" Background="#101418">
+  <Grid>
+    <Grid x:Name="Viewport" Background="Transparent" ClipToBounds="True">
+      <Canvas IsHitTestVisible="False"><Image x:Name="Picture" Stretch="Fill" RenderTransformOrigin="50%,50%" /></Canvas>
+    </Grid>
+    <Grid x:Name="Overlays" RowDefinitions="Auto,*,Auto" IsHitTestVisible="True">
+      <Grid ColumnDefinitions="*,Auto,Auto" Margin="12" ColumnSpacing="8" VerticalAlignment="Top">
+        <Border Background="#EA15202A" CornerRadius="4" Padding="8,5" HorizontalAlignment="Left" VerticalAlignment="Top">
+          <TextBlock x:Name="PhotoId" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+        </Border>
+        <Button x:Name="MenuButton" Grid.Column="1" Content="⋯" Width="40" Height="40" AutomationProperties.Name="Photo actions">
+          <Button.Flyout><Flyout><StackPanel Spacing="4">
+            <Button x:Name="BestButton" Content="Set as best" Click="BestClick" MinHeight="40" HorizontalAlignment="Stretch" />
+            <Button x:Name="DetachButton" Content="Remove from duplicates" Click="DetachClick" MinHeight="40" HorizontalAlignment="Stretch" />
+          </StackPanel></Flyout></Button.Flyout>
+        </Button>
+        <Button Grid.Column="2" Content="×" Width="40" Height="40" Click="CloseClick" AutomationProperties.Name="Close photo" />
+      </Grid>
+      <StackPanel Grid.Row="2" Spacing="8" Margin="12" HorizontalAlignment="Stretch">
+        <Border x:Name="StripPanel" Background="#E615202A" CornerRadius="5" Padding="4" IsVisible="False">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+            <Button Content="‹" Width="40" Click="StripPreviousClick" AutomationProperties.Name="Previous duplicates" />
+            <controls:PhotoStrip x:Name="Strip" Grid.Column="1" Height="80">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.Template><ControlTemplate>
+                <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                  <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </ScrollViewer>
+              </ControlTemplate></ItemsControl.Template>
+            </controls:PhotoStrip>
+            <Button Grid.Column="2" Content="›" Width="40" Click="StripNextClick" AutomationProperties.Name="Next duplicates" />
+          </Grid>
+        </Border>
+        <Border Background="#E615202A" CornerRadius="5" HorizontalAlignment="Center" Padding="4">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="PreviousButton" Content="‹" Width="40" Height="40" Click="PreviousClick" AutomationProperties.Name="Previous photo" />
+            <Slider x:Name="Zoom" Minimum="1" Maximum="8" Value="1" Width="150" VerticalAlignment="Center" AutomationProperties.Name="Zoom" />
+            <Button x:Name="NextButton" Content="›" Width="40" Height="40" Click="NextClick" AutomationProperties.Name="Next photo" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </Grid>
+    <Border x:Name="ErrorPanel" IsVisible="False" Background="#EE15202A" Margin="16,64,16,0" Padding="10"
+            VerticalAlignment="Top" HorizontalAlignment="Center" IsHitTestVisible="False">
+      <TextBlock x:Name="ViewerError" Foreground="White" TextWrapping="Wrap" />
+    </Border>
+    <Canvas x:Name="SwipeLayer" IsHitTestVisible="False" IsVisible="False">
+      <Border x:Name="SwipeCircle" Width="144" Height="144" CornerRadius="72" Background="#EEFFFFFF" BorderBrush="#27343B" BorderThickness="2">
+        <Grid ColumnDefinitions="40,*,40" Margin="10">
+          <Border x:Name="SwipeNext" Height="40" CornerRadius="20" VerticalAlignment="Center"><TextBlock Text="›" Foreground="#27343B" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+          <Border x:Name="SwipePrevious" Grid.Column="2" Height="40" CornerRadius="20" VerticalAlignment="Center"><TextBlock Text="‹" Foreground="#27343B" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+        </Grid>
+      </Border>
+    </Canvas>
+  </Grid>
+</UserControl>

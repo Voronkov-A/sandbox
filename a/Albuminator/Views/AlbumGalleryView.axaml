@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Albuminator.ViewModels" xmlns:controls="using:Albuminator.Controls"
+             x:Class="Albuminator.Views.AlbumGalleryView" x:DataType="vm:AlbumGalleryViewModel">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="{Binding AlbumName}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding CountText}" FontSize="12" Opacity="0.65" />
+      </StackPanel>
+      <ComboBox x:Name="SortBox" Grid.Column="1" MinWidth="120" VerticalAlignment="Center" AutomationProperties.Name="Sort pictures" />
+      <Button x:Name="FiltersButton" Grid.Column="2" Content="Filter" VerticalAlignment="Center" MinHeight="40">
+        <Button.Flyout><Flyout><StackPanel x:Name="FilterPanel" Spacing="10" MinWidth="220" /></Flyout></Button.Flyout>
+      </Button>
+      <Button Grid.Column="3" Content="Close album" Click="CloseClick" VerticalAlignment="Center" MinHeight="40" />
+    </Grid>
+    <TextBlock Grid.Row="1" Text="{Binding Error}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" />
+    <controls:GalleryList x:Name="Photos" Grid.Row="2" ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.Template>
+        <ControlTemplate>
+          <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+          </ScrollViewer>
+        </ControlTemplate>
+      </ItemsControl.Template>
+    </controls:GalleryList>
+  </Grid>
+</UserControl>

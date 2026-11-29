@@ -1,0 +1,112 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Albuminator.ViewModels"
+        xmlns:controls="using:Albuminator.Controls"
+        x:Class="Albuminator.Views.MainView"
+        x:DataType="vm:NewAlbumViewModel">
+  <Grid>
+  <Grid x:Name="MainForm" Margin="32,28" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="24">
+    <StackPanel Spacing="4">
+      <TextBlock Text="{Binding Heading}" FontSize="28" FontWeight="SemiBold" />
+      <TextBlock Text="Start with a name and the pictures you want to work with." Opacity="0.65" />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="3*,2*" ColumnSpacing="16">
+    <StackPanel>
+      <TextBlock Classes="field-label" Text="Album name" />
+      <TextBox x:Name="AlbumNameInput" Text="{Binding AlbumName}" Watermark="e.g. A summer in the mountains"
+               IsEnabled="{Binding IsEditable}" MaxLength="255" AutomationProperties.Name="Album name" />
+      <TextBlock Text="{Binding NameError}" IsVisible="{Binding HasNameError}" Margin="0,6,0,0"
+                 Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" FontSize="12" />
+    </StackPanel>
+    <StackPanel Grid.Column="1">
+      <TextBlock Classes="field-label" Text="Image filename prefix" />
+      <TextBox x:Name="ImagePrefixInput" Text="{Binding ImagePrefix}" IsEnabled="{Binding IsEditable}"
+               AutomationProperties.Name="Image filename prefix" />
+      <TextBlock Text="{Binding PrefixError}" IsVisible="{Binding HasPrefixError}" Margin="0,6,0,0"
+                 Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" FontSize="12" />
+    </StackPanel>
+    </Grid>
+
+    <Grid Grid.Row="2" RowDefinitions="Auto,*,Auto" RowSpacing="10">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="Pictures" FontWeight="SemiBold" />
+        <TextBlock Grid.Column="1" Text="{Binding PictureCount}" Opacity="0.65" />
+      </Grid>
+      <Grid Grid.Row="1">
+        <!-- A finite viewport is essential: do not wrap this list in an outer ScrollViewer. -->
+        <controls:PictureListBox x:Name="PictureList" ItemsSource="{Binding Pictures}"
+                                 SelectionMode="Multiple,Toggle" IsEnabled="{Binding IsEditable}"
+                                 SelectionChanged="PicturesSelectionChanged"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 AutomationProperties.Name="Selected pictures">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Padding" Value="12,4" />
+            </Style>
+          </ListBox.Styles>
+        </controls:PictureListBox>
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                    IsVisible="{Binding HasNoPictures}" IsHitTestVisible="False">
+          <TextBlock Text="Your pictures go here" FontSize="18" HorizontalAlignment="Center" />
+          <TextBlock Text="Use Add… to choose pictures. Large selections are welcome." Opacity="0.6" />
+        </StackPanel>
+      </Grid>
+      <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+        <Button x:Name="AddButton" Content="Add…" Click="AddPicturesClick" IsEnabled="{Binding IsEditable}" />
+        <Button x:Name="RemoveButton" Grid.Column="1" Content="Remove" Click="RemovePicturesClick" IsEnabled="False" />
+        <TextBlock Grid.Column="2" Text="Ctrl / Cmd + A selects all" Opacity="0.5"
+                   VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" />
+      </Grid>
+    </Grid>
+
+    <StackPanel Grid.Row="3" Spacing="8">
+      <TextBlock Text="Create album in" FontWeight="SemiBold" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBox Text="{Binding ParentDirectory}" IsReadOnly="True" Watermark="Choose a parent directory"
+                 AutomationProperties.Name="Parent directory" />
+        <Button Grid.Column="1" Content="Browse…" Click="BrowseDirectoryClick" IsEnabled="{Binding IsEditable}" />
+      </Grid>
+      <TextBlock Text="{Binding Destination}" Opacity="0.65" TextWrapping="Wrap" FontSize="12" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="4" Spacing="10">
+      <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+      <TextBlock Text="{Binding Status}" IsVisible="{Binding HasStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+      <TextBlock Text="{Binding SpendingStatus}" IsVisible="{Binding HasSpending}" FontSize="12" TextWrapping="Wrap" />
+      <ProgressBar x:Name="CreationProgress" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
+                   IsIndeterminate="{Binding IsProgressIndeterminate}" IsVisible="{Binding IsBusy}" Height="5" />
+      <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Content="Open album…" Click="OpenAlbumClick" IsEnabled="{Binding IsEditable}" Margin="4" />
+        <Button x:Name="OpenProcessButton" Content="Open unfinished album…" Click="OpenProcessClick" IsVisible="{Binding IsNewProject}" IsEnabled="{Binding IsEditable}" Margin="4" />
+        <Button x:Name="PauseButton" Content="Pause" Click="PauseCreationClick" IsVisible="{Binding IsBusy}" IsEnabled="{Binding CanPause}" ToolTip.Tip="Save progress and exit Albuminator" Margin="4" />
+        <Button x:Name="CancelButton" Content="Cancel" Click="CancelCreationClick" IsVisible="{Binding CanCancel}" Margin="4" />
+        <Button x:Name="ResumeButton" Content="Resume" Classes="accent" Click="CreateAlbumClick" IsVisible="{Binding HasSavedProcess}" IsEnabled="{Binding CanResume}" Margin="4" />
+        <Button x:Name="CreateButton" Content="Create…" Classes="accent" Click="CreateAlbumClick" IsEnabled="{Binding CanCreate}" IsVisible="{Binding IsNewProject}" Margin="4" />
+      </WrapPanel>
+    </StackPanel>
+  </Grid>
+    <Border x:Name="GalleryHost" IsVisible="False" />
+    <ProgressBar x:Name="AlbumOpenProgress" IsVisible="False" IsIndeterminate="True" Height="3" VerticalAlignment="Top" />
+    <Border x:Name="ProcessDialogOverlay" IsVisible="False" Background="#99000000">
+      <Border Margin="24" Padding="24" MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Center"
+              Background="{DynamicResource SystemControlBackgroundAltHighBrush}" CornerRadius="8"
+              KeyboardNavigation.TabNavigation="Cycle">
+        <StackPanel Spacing="16">
+          <TextBlock x:Name="ProcessDialogTitle" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+          <TextBlock x:Name="ProcessDialogMessage" TextWrapping="Wrap" />
+          <WrapPanel HorizontalAlignment="Right">
+            <Button x:Name="ProcessDialogCancel" Content="Cancel creation…" Click="DialogCancelClick" IsVisible="False" Margin="4" />
+            <Button x:Name="ProcessDialogStop" Click="DialogStopClick" Margin="4" />
+            <Button x:Name="ProcessDialogContinue" Click="DialogContinueClick" Classes="accent" Margin="4" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

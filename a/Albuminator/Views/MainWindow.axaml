@@ -1,0 +1,6 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Albuminator.Views.MainWindow"
+        Title="Albuminator" Width="940" Height="820" MinWidth="620" MinHeight="650"
+        WindowStartupLocation="CenterScreen">
+</Window>
